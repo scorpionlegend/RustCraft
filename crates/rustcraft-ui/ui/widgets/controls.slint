@@ -91,3 +91,59 @@ export component VSeparator inherits Rectangle {
     width: 1px;
     background: Theme.border;
 }
+
+// Draggable vertical handle for resizing horizontally arranged panels.
+export component VSplitHandle inherits Rectangle {
+    in-out property <length> target-width: 280px;
+    in property <length> min-size: 180px;
+    in property <length> max-size: 560px;
+    // true when the resized panel is left of this handle.
+    in property <bool> panel-before: true;
+
+    width: 5px;
+    background: touch.has-hover || touch.pressed ? Theme.accent : Theme.border;
+
+    touch := TouchArea {
+        mouse-cursor: ew-resize;
+        property <length> last-x;
+
+        moved => {
+            if (self.pressed) {
+                root.target-width = max(
+                    root.min-size,
+                    min(
+                        root.max-size,
+                        root.target-width + (root.panel-before ? 1 : -1) * (self.mouse-x - self.last-x)
+                    )
+                );
+            }
+            self.last-x = self.mouse-x;
+        }
+    }
+}
+
+// Draggable horizontal handle for resizing a bottom dock.
+export component HSplitHandle inherits Rectangle {
+    in-out property <length> target-height: 220px;
+    in property <length> min-size: 80px;
+    in property <length> max-size: 600px;
+
+    height: 5px;
+    background: touch.has-hover || touch.pressed ? Theme.accent : Theme.border;
+
+    touch := TouchArea {
+        mouse-cursor: ns-resize;
+        property <length> last-y;
+
+        moved => {
+            if (self.pressed) {
+                root.target-height = max(
+                    root.min-size,
+                    min(root.max-size, root.target-height - (self.mouse-y - self.last-y))
+                );
+            }
+            self.last-y = self.mouse-y;
+        }
+    }
+}
+

@@ -2,13 +2,13 @@
 
 Legend: ✅ done · 🟡 in progress · ☐ planned
 
-## Phase 1 - Foundation and IDE shell (in progress)
+## Phase 1 - Foundation and IDE shell (complete)
 
 ✅ Cargo workspace, stable toolchain pin, modular crate layout  
 ✅ `rustcraft-core`: capability-based permissions, project-scoped path sandbox, centralized tool registry, event model, configuration (credentials referenced by env var, never stored)  
 ✅ `rustcraft-project`: Cargo project discovery, explorer file tree, project wizard templates (CLI, desktop/Slint, library, engine as library/binary/workspace, OS/kernel, web, embedded, game, workspace), rustup toolchain detection  
 ✅ `rustcraft-cargo`: Cargo command runner with streamed output, JSON diagnostics parsing, ANSI stripping  
-🟡 `rustcraft-ui`: Slint dark IDE shell (explorer, tabs, editor, build output, problems, status bar)  
+✅ `rustcraft-ui`: Slint dark IDE shell (explorer, tabs, editor, build output, problems, status bar, resizable panels, menus)  
 ✅ `rustcraft-cli`: headless project and Cargo commands for humans and agents  
 
 ✅ Phase tests + `cargo check`/`cargo test` clean  
