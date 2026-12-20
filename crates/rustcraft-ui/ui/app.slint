@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 export { Theme } from "theme.slint";
-import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, CaretPos, CompletionItemData, EditorCommand } from "types.slint";
+import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, CaretPos, CompletionItemData, ToolchainItem, EditorCommand } from "types.slint";
 import { MenuBar } from "widgets/menu_bar.slint";
 import { DropdownMenu } from "widgets/dropdown_menu.slint";
 import { IdeToolbar } from "widgets/toolbar.slint";
@@ -13,6 +13,7 @@ import { BottomPanel } from "widgets/bottom_panel.slint";
 import { AiPanel } from "widgets/ai_panel.slint";
 import { StatusBar } from "widgets/status_bar.slint";
 import { NewProjectDialog } from "widgets/new_project_dialog.slint";
+import { ToolchainDialog } from "widgets/toolchain_dialog.slint";
 
 export component App inherits Window {
     title: "RustCraft";
@@ -82,6 +83,19 @@ export component App inherits Window {
     in-out property <bool> wizard-show-engine-arch: false;
     in-out property <string> wizard-error: "";
 
+    // ---- Toolchain manager ----
+    in-out property <bool> toolchain-visible: false;
+    in-out property <[ToolchainItem]> toolchain-items;
+    in-out property <int> toolchain-selected: 0;
+    in-out property <string> toolchain-active: "";
+    in-out property <[string]> toolchain-targets;
+    in-out property <bool> toolchain-busy: false;
+    in-out property <string> toolchain-status: "";
+    in-out property <string> toolchain-install-channel: "stable";
+    in-out property <string> toolchain-target-input: "";
+    in-out property <string> toolchain-pin-channel: "stable";
+    in-out property <string> toolchain-build-target-input: "";
+
     // ---- Git tool window ----
     in-out property <bool> git-available: false;
     in-out property <string> git-branch: "";
@@ -135,6 +149,15 @@ export component App inherits Window {
     callback wizard-browse-requested(string);
     callback wizard-category-changed(int);
     callback wizard-engine-arch-changed(int);
+    callback toolchain-close-requested();
+    callback toolchain-refresh-requested();
+    callback toolchain-default-requested();
+    callback toolchain-install-requested(string);
+    callback toolchain-target-add-requested(string);
+    callback toolchain-target-remove-requested(string);
+    callback toolchain-pin-requested(string);
+    callback toolchain-build-target-requested(string);
+    callback toolchain-build-target-clear-requested();
     callback git-refresh-requested();
     callback git-view-selected(int);
     callback git-file-selected(string, bool);
@@ -345,5 +368,33 @@ export component App inherits Window {
         browse-requested(parent) => { root.wizard-browse-requested(parent); }
         category-changed(index) => { root.wizard-category-changed(index); }
         engine-arch-changed(index) => { root.wizard-engine-arch-changed(index); }
+    }
+
+    // Toolchain manager, above everything else.
+    if root.toolchain-visible : ToolchainDialog {
+        width: root.width;
+        height: root.height;
+
+        toolchains: root.toolchain-items;
+        selected-toolchain <=> root.toolchain-selected;
+        active: root.toolchain-active;
+        targets: root.toolchain-targets;
+        busy: root.toolchain-busy;
+        status: root.toolchain-status;
+
+        install-channel <=> root.toolchain-install-channel;
+        target-input <=> root.toolchain-target-input;
+        pin-channel <=> root.toolchain-pin-channel;
+        build-target-input <=> root.toolchain-build-target-input;
+
+        close-requested => { root.toolchain-close-requested(); }
+        refresh-requested => { root.toolchain-refresh-requested(); }
+        default-requested => { root.toolchain-default-requested(); }
+        install-requested(channel) => { root.toolchain-install-requested(channel); }
+        target-add-requested(target) => { root.toolchain-target-add-requested(target); }
+        target-remove-requested(target) => { root.toolchain-target-remove-requested(target); }
+        pin-requested(channel) => { root.toolchain-pin-requested(channel); }
+        build-target-requested(target) => { root.toolchain-build-target-requested(target); }
+        build-target-clear-requested => { root.toolchain-build-target-clear-requested(); }
     }
 }

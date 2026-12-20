@@ -32,8 +32,8 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 ## Phase 4 - Rust language integration (in progress)
 
 ✅ rust-analyzer LSP client: diagnostics, completion, go to definition, find references (IDE wiring included, validated against live rust-analyzer)  
+✅ Toolchain manager (install stable/beta/nightly, set default, add/remove targets, pin project toolchain, cross-compilation build target)  
 
-- [ ] Toolchain manager UI (stable/beta/nightly), target management, cross-compilation settings
 - [ ] rustdoc access
 
 ## Phase 5 - Build, run, test, terminal (planned)

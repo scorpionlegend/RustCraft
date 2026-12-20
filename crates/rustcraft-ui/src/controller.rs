@@ -36,7 +36,7 @@ use rustcraft_project::{
 use crate::{
     App, CategoryInfo, CaretPos, ChatMessage, CodeSpan, CompletionItemData, DiagnosticItem,
     EditorCommand, EditorTab, ExplorerEntry, GitBranchItem, GitCommitItem, GitFileItem,
-    MenuItemData, SelectionRect, Theme, UnderlineRect,
+    MenuItemData, SelectionRect, Theme, ToolchainItem, UnderlineRect,
     documents::{Document, DocumentSet, display_path},
     tree_view::{TreeViewState, visible_entries},
 };
@@ -173,6 +173,37 @@ fn wire(inner: &Rc<Inner>) {
 
     let this = inner.clone();
     ui.on_lsp_ready(move |ok, message| this.on_lsp_ready(ok, message.as_str()));
+
+    let this = inner.clone();
+    ui.on_toolchain_close_requested(move || this.update_ui(|ui| ui.set_toolchain_visible(false)));
+
+    let this = inner.clone();
+    ui.on_toolchain_refresh_requested(move || this.refresh_toolchain_ui());
+
+    let this = inner.clone();
+    ui.on_toolchain_default_requested(move || this.toolchain_default());
+
+    let this = inner.clone();
+    ui.on_toolchain_install_requested(move |channel| this.toolchain_install(channel.as_str()));
+
+    let this = inner.clone();
+    ui.on_toolchain_target_add_requested(move |target| this.toolchain_target_add(target.as_str()));
+
+    let this = inner.clone();
+    ui.on_toolchain_target_remove_requested(move |target| {
+        this.toolchain_target_remove(target.as_str())
+    });
+
+    let this = inner.clone();
+    ui.on_toolchain_pin_requested(move |channel| this.toolchain_pin(channel.as_str()));
+
+    let this = inner.clone();
+    ui.on_toolchain_build_target_requested(move |target| {
+        this.toolchain_set_build_target(Some(target.as_str()))
+    });
+
+    let this = inner.clone();
+    ui.on_toolchain_build_target_clear_requested(move || this.toolchain_set_build_target(None));
 
     let this = inner.clone();
     ui.on_save_requested(move || this.save_active());
@@ -1315,6 +1346,137 @@ impl Inner {
         });
     }
 
+    fn open_toolchains(&self) {
+        let root = self.project.borrow().as_ref().map(|p| p.root().to_path_buf());
+        let report = toolchain::detect(root.as_deref());
+        let pin_channel = report
+            .active
+            .as_deref()
+            .map(|active| toolchain::ToolchainChannel::parse(active).label().to_string())
+            .unwrap_or_else(|| "stable".into());
+        let project_target = root
+            .as_deref()
+            .and_then(toolchain::project_target)
+            .unwrap_or_default();
+        self.update_ui(move |ui| {
+            ui.set_toolchain_visible(true);
+            ui.set_toolchain_status("".into());
+            ui.set_toolchain_pin_channel(pin_channel.into());
+            apply_toolchain_report(ui, &report, &project_target);
+        });
+    }
+
+    fn refresh_toolchain_ui(&self) {
+        let root = self.project.borrow().as_ref().map(|p| p.root().to_path_buf());
+        let report = toolchain::detect(root.as_deref());
+        let project_target = root
+            .as_deref()
+            .and_then(toolchain::project_target)
+            .unwrap_or_default();
+        self.update_ui(move |ui| apply_toolchain_report(ui, &report, &project_target));
+    }
+
+    fn active_toolchain_name(&self) -> Option<String> {
+        self.ui.upgrade().and_then(|ui| {
+            let active = ui.get_toolchain_active().to_string();
+            if active.is_empty() { None } else { Some(active) }
+        })
+    }
+
+    /// Run a rustup operation off the UI thread, then refresh the dialog.
+    fn toolchain_run(
+        &self,
+        description: String,
+        operation: impl FnOnce() -> Result<String, toolchain::ToolchainError> + Send + 'static,
+    ) {
+        self.update_ui(move |ui| {
+            ui.set_toolchain_busy(true);
+            ui.set_toolchain_status(description.into());
+        });
+        let ui_weak = self.ui.clone();
+        let root = self.project.borrow().as_ref().map(|p| p.root().to_path_buf());
+        self.runtime.spawn_blocking(move || {
+            let result = operation();
+            let report = toolchain::detect(root.as_deref());
+            let project_target = root
+                .as_deref()
+                .and_then(toolchain::project_target)
+                .unwrap_or_default();
+            let message = match result {
+                Ok(output) => {
+                    let last = output.lines().last().unwrap_or("").trim().to_string();
+                    if last.is_empty() { "Done".to_string() } else { last }
+                }
+                Err(err) => format!("error: {err}"),
+            };
+            let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                ui.set_toolchain_busy(false);
+                ui.set_toolchain_status(message.into());
+                apply_toolchain_report(&ui, &report, &project_target);
+            });
+        });
+    }
+
+    fn toolchain_default(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let selected = ui.get_toolchain_selected().max(0) as usize;
+        let Some(item) = ui.get_toolchain_items().row_data(selected) else {
+            return;
+        };
+        let name = item.name.to_string();
+        drop(ui);
+        self.toolchain_run(format!("Setting default toolchain to {name}…"), move || {
+            toolchain::set_default_toolchain(&name)
+        });
+    }
+
+    fn toolchain_install(&self, channel: &str) {
+        let channel = channel.to_string();
+        self.toolchain_run(format!("Installing {channel}…"), move || {
+            toolchain::install_toolchain(&channel)
+        });
+    }
+
+    fn toolchain_target_add(&self, target: &str) {
+        let target = target.to_string();
+        let active = self.active_toolchain_name();
+        self.toolchain_run(format!("Adding target {target}…"), move || {
+            toolchain::add_target(&target, active.as_deref())
+        });
+    }
+
+    fn toolchain_target_remove(&self, target: &str) {
+        let target = target.to_string();
+        let active = self.active_toolchain_name();
+        self.toolchain_run(format!("Removing target {target}…"), move || {
+            toolchain::remove_target(&target, active.as_deref())
+        });
+    }
+
+    fn toolchain_pin(&self, channel: &str) {
+        let Some(root) = self.project.borrow().as_ref().map(|p| p.root().to_path_buf()) else {
+            self.set_status("Open a project first");
+            return;
+        };
+        let channel = channel.to_string();
+        self.toolchain_run(format!("Pinning {channel} for this project…"), move || {
+            toolchain::pin_project_toolchain(&root, &channel)
+                .map(|path| format!("Updated {}", path.display()))
+        });
+    }
+
+    fn toolchain_set_build_target(&self, target: Option<&str>) {
+        let Some(root) = self.project.borrow().as_ref().map(|p| p.root().to_path_buf()) else {
+            self.set_status("Open a project first");
+            return;
+        };
+        let target = target.map(str::to_string);
+        self.toolchain_run("Updating build target…".into(), move || {
+            toolchain::set_project_target(&root, target.as_deref())
+                .map(|path| format!("Updated {}", path.display()))
+        });
+    }
+
     fn open_find(&self) {
         self.update_ui(|ui| ui.set_find_visible(true));
         self.update_find_info();
@@ -1893,7 +2055,7 @@ impl Inner {
             4 => vec![
                 item("Terminal", "", "terminal", false),
                 item("Git", "", "git", has_project),
-                item("Toolchains…", "", "toolchains", false),
+                item("Toolchains…", "", "toolchains", true),
                 item("Settings…", "", "settings", false),
             ],
             5 => vec![
@@ -1959,6 +2121,7 @@ impl Inner {
                 });
                 self.refresh_git();
             }
+            "toolchains" => self.open_toolchains(),
             "about" => self.set_status(
                 "RustCraft 0.1.0 - Rust IDE with first-class AI agent integration",
             ),
@@ -2323,4 +2486,31 @@ fn spawn_diagnostics_worker(
     });
 
     sender
+}
+
+/// Push a rustup detection result into the toolchain dialog.
+fn apply_toolchain_report(
+    ui: &App,
+    report: &rustcraft_project::toolchain::ToolchainReport,
+    project_target: &str,
+) {
+    let items: Vec<ToolchainItem> = report
+        .installed
+        .iter()
+        .map(|installed| ToolchainItem {
+            name: installed.name.as_str().into(),
+            channel: installed.channel.label().into(),
+            is_default: installed.is_default,
+            is_active: report.active.as_deref() == Some(installed.name.as_str()),
+        })
+        .collect();
+    ui.set_toolchain_items(ModelRc::new(VecModel::from(items)));
+    ui.set_toolchain_active(report.active.clone().unwrap_or_default().into());
+    let targets: Vec<slint::SharedString> = report
+        .targets
+        .iter()
+        .map(|target| target.as_str().into())
+        .collect();
+    ui.set_toolchain_targets(ModelRc::new(VecModel::from(targets)));
+    ui.set_toolchain_build_target_input(project_target.into());
 }

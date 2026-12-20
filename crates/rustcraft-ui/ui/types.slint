@@ -70,6 +70,13 @@ export struct CompletionItemData {
     kind: int,
 }
 
+export struct ToolchainItem {
+    name: string,
+    channel: string,
+    is-default: bool,
+    is-active: bool,
+}
+
 // Semantic editing commands produced by the code view and handled in Rust.
 export enum EditorCommand {
     Insert,

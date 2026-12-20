@@ -1,0 +1,319 @@
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { ToolchainItem } from "../types.slint";
+import { IconButton, ToolButton } from "controls.slint";
+
+// Toolchain manager: installed toolchains, targets for the active toolchain,
+// and per-project toolchain / build-target settings.
+export component ToolchainDialog inherits Rectangle {
+    in property <[ToolchainItem]> toolchains;
+    in-out property <int> selected-toolchain: 0;
+    in property <string> active: "";
+    in property <[string]> targets;
+    in property <bool> busy: false;
+    in property <string> status: "";
+
+    in-out property <string> install-channel: "stable";
+    in-out property <string> target-input: "";
+    in-out property <string> pin-channel: "stable";
+    in-out property <string> build-target-input: "";
+
+    callback close-requested();
+    callback refresh-requested();
+    callback default-requested();
+    callback install-requested(string);
+    callback target-add-requested(string);
+    callback target-remove-requested(string);
+    callback pin-requested(string);
+    callback build-target-requested(string);
+    callback build-target-clear-requested();
+
+    background: #0b0c10cc;
+
+    TouchArea {
+        clicked => { }
+    }
+
+    card := Rectangle {
+        width: min(root.width - 80px, 780px);
+        height: min(root.height - 80px, 660px);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        background: Theme.panel;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                Text {
+                    text: "Rust Toolchains";
+                    color: Theme.text;
+                    font-size: 17px;
+                    font-weight: 600;
+                }
+                Rectangle { }
+                IconButton {
+                    glyph: "✕";
+                    clicked => { root.close-requested(); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.active == "" ? "No active toolchain detected" : "Active: " + root.active;
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                ToolButton {
+                    label: "Refresh";
+                    enabled: !root.busy;
+                    clicked => { root.refresh-requested(); }
+                }
+            }
+
+            // Installed toolchains
+            Rectangle {
+                height: 150px;
+                background: Theme.panel-alt;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                ScrollView {
+                    VerticalLayout {
+                        padding: 4px;
+                        for item[i] in root.toolchains : Rectangle {
+                            height: 26px;
+                            border-radius: 3px;
+                            background: i == root.selected-toolchain
+                                ? Theme.selection
+                                : (toolchain-touch.has-hover ? Theme.hover : transparent);
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 8px;
+
+                                Text {
+                                    text: i == root.selected-toolchain ? "●" : "○";
+                                    color: i == root.selected-toolchain ? Theme.accent : Theme.text-faint;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: item.name;
+                                    color: Theme.text;
+                                    font-family: Theme.mono-font;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Rectangle { }
+                                if item.is-active : Text {
+                                    text: "active";
+                                    color: Theme.success;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                }
+                                if item.is-default : Text {
+                                    text: "default";
+                                    color: Theme.accent;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            toolchain-touch := TouchArea {
+                                clicked => { root.selected-toolchain = i; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                ToolButton {
+                    label: "Set Default";
+                    enabled: !root.busy && root.toolchains.length > 0;
+                    clicked => { root.default-requested(); }
+                }
+                Rectangle { }
+                Text {
+                    text: "Install";
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                LineEdit {
+                    width: 180px;
+                    text <=> root.install-channel;
+                    placeholder-text: "stable / beta / nightly";
+                }
+                ToolButton {
+                    label: "Install";
+                    enabled: !root.busy && root.install-channel != "";
+                    clicked => { root.install-requested(root.install-channel); }
+                }
+            }
+
+            // Targets
+            Text {
+                text: "Targets of the active toolchain";
+                color: Theme.text-muted;
+                font-size: 12px;
+                font-weight: 600;
+            }
+
+            Rectangle {
+                height: 130px;
+                background: Theme.panel-alt;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                ScrollView {
+                    VerticalLayout {
+                        padding: 4px;
+                        if root.targets.length == 0 : HorizontalLayout {
+                            padding: 6px;
+                            Text {
+                                text: "No targets installed.";
+                                color: Theme.text-faint;
+                                font-size: 11px;
+                            }
+                        }
+                        for target in root.targets : Rectangle {
+                            height: 24px;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 6px;
+                                Text {
+                                    text: target;
+                                    color: Theme.text;
+                                    font-family: Theme.mono-font;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                IconButton {
+                                    glyph: "✕";
+                                    enabled: !root.busy;
+                                    clicked => { root.target-remove-requested(target); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Add target";
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.target-input;
+                    placeholder-text: "e.g. wasm32-unknown-unknown, aarch64-unknown-linux-gnu";
+                }
+                ToolButton {
+                    label: "Add";
+                    enabled: !root.busy && root.target-input != "";
+                    clicked => { root.target-add-requested(root.target-input); }
+                }
+            }
+
+            // Project settings
+            Text {
+                text: "This project";
+                color: Theme.text-muted;
+                font-size: 12px;
+                font-weight: 600;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Pin toolchain";
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    width: 90px;
+                    vertical-alignment: center;
+                }
+                LineEdit {
+                    width: 150px;
+                    text <=> root.pin-channel;
+                    placeholder-text: "stable";
+                }
+                ToolButton {
+                    label: "Pin";
+                    enabled: !root.busy && root.pin-channel != "";
+                    clicked => { root.pin-requested(root.pin-channel); }
+                }
+                Text {
+                    text: "writes rust-toolchain.toml";
+                    color: Theme.text-faint;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Build target";
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    width: 90px;
+                    vertical-alignment: center;
+                }
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.build-target-input;
+                    placeholder-text: "e.g. x86_64-unknown-none";
+                }
+                ToolButton {
+                    label: "Set";
+                    enabled: !root.busy && root.build-target-input != "";
+                    clicked => { root.build-target-requested(root.build-target-input); }
+                }
+                ToolButton {
+                    label: "Clear";
+                    enabled: !root.busy;
+                    clicked => { root.build-target-clear-requested(); }
+                }
+            }
+
+            // Status / actions
+            Text {
+                text: root.status;
+                color: root.status.starts-with("error") ? Theme.error : Theme.text-muted;
+                font-size: 11px;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+                vertical-alignment: bottom;
+            }
+
+            HorizontalLayout {
+                Rectangle { }
+                ToolButton {
+                    label: "Close";
+                    clicked => { root.close-requested(); }
+                }
+            }
+        }
+    }
+}
