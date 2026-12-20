@@ -93,6 +93,23 @@ OpenCode edit permission - is recorded for the session and marked with an
 `AI` badge in the Git panel, so generated changes are easy to find when
 reviewing before a commit.
 
+## MCP server
+
+`rustcraft-cli mcp [PATH] [--allow-edits]` exposes the same IDE tool registry
+to external agents over stdio (newline-delimited JSON-RPC 2.0, MCP revision
+2025-06-18):
+
+* `initialize` / `ping` - handshake and liveness.
+* `tools/list` - every registered tool with its JSON input schema.
+* `tools/call` - execute one tool scoped to the project root.
+
+Tools keep the same guarantees as in the IDE: paths stay inside the project,
+capabilities are checked against the permission policy, and edits go through
+the proposal broker. With the default policy, edits require interactive
+approval and are refused in a headless server; `--allow-edits` raises the edit
+capabilities to Allow for trusted hosts, whose own UI shows the tool call to
+the user before it runs.
+
 ## Configuration
 
 `config.toml` (`AgentConfig`):

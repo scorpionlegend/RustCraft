@@ -6,16 +6,23 @@
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::Arc,
 };
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use rustcraft_cargo::{
     CargoEvent, CargoRequest, CargoRunner, CargoSubcommand, OutputStream,
 };
+use rustcraft_core::{
+    permissions::{Capability, PermissionLevel, PermissionManager},
+    tools::ToolRegistry,
+};
+use rustcraft_mcp::McpServer;
 use rustcraft_project::{
     ARCHIVE_EXTENSION, CreateProjectRequest, EngineArch, ProjectCategory, RustProject,
     create_project, export_project, import_project, scan_file_tree, toolchain,
 };
+use rustcraft_tools::register_default_tools;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -87,6 +94,14 @@ enum Command {
         /// Destination directory (defaults to the current directory).
         #[arg(short, long)]
         dest: Option<PathBuf>,
+    },
+    /// Run the MCP server (JSON-RPC over stdio) for external agents.
+    Mcp {
+        /// Project directory (defaults to the current directory).
+        path: Option<PathBuf>,
+        /// Allow file edits without an interactive approval prompt.
+        #[arg(long)]
+        allow_edits: bool,
     },
 }
 
@@ -174,6 +189,7 @@ fn main() -> ExitCode {
         Command::Fmt(args) => run_cargo(CargoSubcommand::Fmt, args),
         Command::Export { path, output } => cmd_export(&dir_or_cwd(path), &output),
         Command::Import { archive, dest } => cmd_import(&archive, &dir_or_cwd(dest)),
+        Command::Mcp { path, allow_edits } => run_mcp(&dir_or_cwd(path), allow_edits),
     }
 }
 
@@ -327,6 +343,39 @@ fn run_cargo(subcommand: CargoSubcommand, args: CargoArgs) -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
+            Err(err) => {
+                eprintln!("error: {err}");
+                ExitCode::FAILURE
+            }
+        }
+    })
+}
+
+/// Run the MCP server for external agents on stdin/stdout.
+fn run_mcp(dir: &Path, allow_edits: bool) -> ExitCode {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(async {
+        let permissions = Arc::new(PermissionManager::new(dir));
+        if allow_edits {
+            let mut rules = permissions.rules();
+            rules.set(Capability::EditFiles, PermissionLevel::Allow);
+            rules.set(Capability::DeleteFiles, PermissionLevel::Allow);
+            permissions.set_rules(rules);
+        }
+        let mut registry = ToolRegistry::new();
+        register_default_tools(&mut registry);
+        let server = McpServer::new(registry, dir, permissions);
+        match server.serve_stdio().await {
+            Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("error: {err}");
                 ExitCode::FAILURE

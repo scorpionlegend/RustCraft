@@ -4504,7 +4504,10 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "rustcraft-cargo",
+ "rustcraft-core",
+ "rustcraft-mcp",
  "rustcraft-project",
+ "rustcraft-tools",
  "serde_json",
  "tokio",
 ]
@@ -4551,6 +4554,17 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "rustcraft-mcp"
+version = "0.1.0"
+dependencies = [
+ "rustcraft-core",
+ "rustcraft-tools",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

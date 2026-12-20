@@ -64,7 +64,7 @@ Legend: ✅ done · 🟨 in progress · ☐ planned
 
 | Status | Area | Details |
 | --- | --- | --- |
-| ☐ | MCP server | expose the shared IDE tool registry (file read/search/edit, Cargo, diagnostics, docs) |
+| ✅ | MCP server | stdio JSON-RPC server (`rustcraft-cli mcp`) exposing the shared IDE tool registry (file read/search/edit, Cargo, diagnostics, docs) |
 | ☐ | Access control | local-access restrictions and authentication |
 | ☐ | CLI bridge | for agents without MCP |
 | ☐ | Connection manager | for external agents |

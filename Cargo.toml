@@ -13,6 +13,7 @@ members = [
     "crates/rustcraft-cli",
     "crates/rustcraft-opencode",
     "crates/rustcraft-tools",
+    "crates/rustcraft-mcp",
 ]
 
 [workspace.package]
@@ -32,6 +33,7 @@ rustcraft-terminal = { path = "crates/rustcraft-terminal" }
 rustcraft-agent = { path = "crates/rustcraft-agent" }
 rustcraft-opencode = { path = "crates/rustcraft-opencode" }
 rustcraft-tools = { path = "crates/rustcraft-tools" }
+rustcraft-mcp = { path = "crates/rustcraft-mcp" }
 
 anyhow = "1"
 similar = "3.3.0"
@@ -41,7 +43,7 @@ ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "process", "io-util", "time", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "process", "io-util", "io-std", "time", "fs"] }
 toml = "1"
 walkdir = "2"
 
