@@ -55,6 +55,7 @@ impl AppController {
             recents: RefCell::new(recents),
             recents_path,
             git: RefCell::new(None),
+            watcher_timer: RefCell::new(None),
         });
         inner.initialize();
         wire(&inner);
@@ -74,6 +75,8 @@ struct Inner {
     recents: RefCell<RecentProjects>,
     recents_path: Option<PathBuf>,
     git: RefCell<Option<GitRepo>>,
+    /// Repeating timer that detects external file changes.
+    watcher_timer: RefCell<Option<slint::Timer>>,
 }
 
 fn wire(inner: &Rc<Inner>) {
@@ -209,6 +212,20 @@ fn wire(inner: &Rc<Inner>) {
 
     let this = inner.clone();
     ui.on_git_checkout_requested(move |branch| this.git_checkout(branch.as_str()));
+
+    // Poll open documents for external changes (cheap stat calls, UI thread).
+    let weak = Rc::downgrade(inner);
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_secs(2),
+        move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.check_external_changes();
+            }
+        },
+    );
+    *inner.watcher_timer.borrow_mut() = Some(timer);
 }
 
 impl Inner {
@@ -653,44 +670,61 @@ impl Inner {
         }
     }
 
-    fn refresh_documents(&self) {
+    fn document_snapshot(&self) -> DocumentSnapshot {
         let root = self.project.borrow().as_ref().map(|p| p.root().to_path_buf());
         let documents = self.documents.borrow();
 
-        let tabs: Vec<EditorTab> = documents
+        let tabs = documents
             .documents()
             .iter()
-            .map(|document| EditorTab {
-                title: document.title().into(),
-                path: document.path.to_string_lossy().into_owned().into(),
-                modified: document.modified,
+            .map(|document| {
+                (
+                    document.title(),
+                    document.path.to_string_lossy().into_owned(),
+                    document.modified,
+                )
             })
+            .collect();
+        let texts = documents
+            .documents()
+            .iter()
+            .map(|document| document.text())
             .collect();
         let active = documents.active();
         let active_file = active
             .map(|document| display_path(root.as_deref(), &document.path))
             .unwrap_or_default();
-        let texts: Vec<slint::SharedString> = documents
-            .documents()
-            .iter()
-            .map(|document| document.text.as_str().into())
-            .collect();
-        let modified = active.map(|document| document.modified).unwrap_or(false);
-        let active_index = documents.active_index() as i32;
-        let has_document = active.is_some();
         let active_path = active
             .map(|document| document.path.to_string_lossy().into_owned())
             .unwrap_or_default();
-        drop(documents);
 
-        self.update_ui(move |ui| {
-            ui.set_tabs(ModelRc::new(VecModel::from(tabs)));
-            ui.set_active_tab(active_index);
-            ui.set_has_document(has_document);
-            ui.set_document_modified(modified);
-            ui.set_document_texts(ModelRc::new(VecModel::from(texts)));
-            ui.set_active_document_path(active_path.into());
-            ui.set_active_file(active_file.into());
+        DocumentSnapshot {
+            tabs,
+            texts,
+            active_tab: documents.active_index() as i32,
+            active_file,
+            active_path,
+            has_document: active.is_some(),
+            modified: active.map(|document| document.modified).unwrap_or(false),
+        }
+    }
+
+    fn refresh_documents(&self) {
+        let snapshot = self.document_snapshot();
+        self.update_ui(move |ui| apply_document_snapshot(ui, snapshot));
+    }
+
+    /// Recreate the editor surface: clearing the active path now and restoring
+    /// the snapshot on the next event-loop iteration guarantees the text widget
+    /// is rebuilt with the new buffer (after undo, reload, replace-all, ...).
+    fn refresh_documents_forced(&self) {
+        self.update_ui(|ui| ui.set_active_document_path("".into()));
+        let snapshot = self.document_snapshot();
+        let ui_weak = self.ui.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                apply_document_snapshot(&ui, snapshot);
+            }
         });
     }
 
@@ -738,7 +772,7 @@ impl Inner {
         if index >= 0 {
             self.documents
                 .borrow_mut()
-                .update_text_at(index as usize, text.to_string());
+                .update_text_at(index as usize, text);
         }
         self.refresh_tab_strip();
     }
@@ -748,11 +782,65 @@ impl Inner {
         match result {
             Ok(Some(path)) => {
                 self.refresh_tab_strip();
+                self.refresh_git();
                 self.set_status(&format!("Saved {}", path.display()));
             }
             Ok(None) => self.set_status("No file open"),
             Err(err) => self.set_status(&format!("Save failed: {err}")),
         }
+    }
+
+    fn undo_document(&self) {
+        if self.documents.borrow_mut().undo_active() {
+            self.refresh_tab_strip();
+            self.refresh_documents_forced();
+        }
+    }
+
+    fn redo_document(&self) {
+        if self.documents.borrow_mut().redo_active() {
+            self.refresh_tab_strip();
+            self.refresh_documents_forced();
+        }
+    }
+
+    fn reload_document(&self) {
+        match self.documents.borrow_mut().reload_active() {
+            Ok(Some(path)) => {
+                self.refresh_documents_forced();
+                self.set_status(&format!("Reloaded {}", path.display()));
+            }
+            Ok(None) => self.set_status("No file open"),
+            Err(err) => self.set_status(&format!("Reload failed: {err}")),
+        }
+    }
+
+    /// Called by the watcher timer: reload clean documents, flag conflicts.
+    fn check_external_changes(&self) {
+        let changes = self.documents.borrow_mut().check_external_changes();
+        if changes.is_empty() {
+            return;
+        }
+        if !changes.reloaded.is_empty() {
+            self.refresh_documents_forced();
+        }
+        let mut parts = Vec::new();
+        if !changes.reloaded.is_empty() {
+            parts.push(format!(
+                "reloaded {} file(s) changed on disk",
+                changes.reloaded.len()
+            ));
+        }
+        if !changes.conflicts.is_empty() {
+            parts.push(format!(
+                "{} file(s) changed on disk with unsaved edits",
+                changes.conflicts.len()
+            ));
+        }
+        if !changes.deleted.is_empty() {
+            parts.push(format!("{} file(s) deleted on disk", changes.deleted.len()));
+        }
+        self.set_status(&format!("External change: {}", parts.join("; ")));
     }
 
     fn open_problem(&self, file: &str, line: i32) {
@@ -938,6 +1026,7 @@ impl Inner {
                     ),
                     separator(),
                     item("Save", "Ctrl+S", "save", has_document),
+                    item("Reload from Disk", "", "reload", has_document),
                     item("Close Tab", "Ctrl+W", "close-tab", has_document),
                     separator(),
                     item("Exit", "Alt+F4", "exit", true),
@@ -945,8 +1034,8 @@ impl Inner {
                 items
             }
             1 => vec![
-                item("Undo", "Ctrl+Z", "undo", false),
-                item("Redo", "Ctrl+Y", "redo", false),
+                item("Undo", "Ctrl+Z", "undo", has_document),
+                item("Redo", "Ctrl+Y", "redo", has_document),
                 separator(),
                 item("Cut", "Ctrl+X", "cut", false),
                 item("Copy", "Ctrl+C", "copy", false),
@@ -994,6 +1083,9 @@ impl Inner {
             "open-file" => self.open_file_dialog(),
             "open-bundle" => self.open_bundle_dialog(),
             "export-bundle" => self.export_bundle_dialog(),
+            "undo" => self.undo_document(),
+            "redo" => self.redo_document(),
+            "reload" => self.reload_document(),
             "clear-recents" => {
                 self.recents.borrow_mut().clear();
                 if let Some(path) = &self.recents_path {
@@ -1073,6 +1165,38 @@ fn diagnostic_to_ui(diagnostic: &CargoDiagnostic) -> DiagnosticItem {
             .to_string()
             .into(),
     }
+}
+
+/// Plain snapshot of editor state, safe to move into a UI-thread closure.
+struct DocumentSnapshot {
+    /// (title, absolute path, modified)
+    tabs: Vec<(String, String, bool)>,
+    texts: Vec<String>,
+    active_tab: i32,
+    active_file: String,
+    active_path: String,
+    has_document: bool,
+    modified: bool,
+}
+
+fn apply_document_snapshot(ui: &App, snapshot: DocumentSnapshot) {
+    let tabs: Vec<EditorTab> = snapshot
+        .tabs
+        .into_iter()
+        .map(|(title, path, modified)| EditorTab {
+            title: title.into(),
+            path: path.into(),
+            modified,
+        })
+        .collect();
+    let texts: Vec<slint::SharedString> = snapshot.texts.into_iter().map(Into::into).collect();
+    ui.set_tabs(ModelRc::new(VecModel::from(tabs)));
+    ui.set_document_texts(ModelRc::new(VecModel::from(texts)));
+    ui.set_active_tab(snapshot.active_tab);
+    ui.set_active_file(snapshot.active_file.into());
+    ui.set_active_document_path(snapshot.active_path.into());
+    ui.set_has_document(snapshot.has_document);
+    ui.set_document_modified(snapshot.modified);
 }
 
 /// Plain snapshot of Git state, safe to move into a UI-thread closure.

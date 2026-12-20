@@ -22,9 +22,10 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 ✅ `rustcraft-git`: init, status, diff, stage, commit, branches, checkout, pull, push, history  
 ✅ Git tool window (changes, diffs, stage/unstage, commit, history, branches, checkout, pull/push) and status-bar branch indicator  
 
-## Phase 3 - Editor engine (planned)
+## Phase 3 - Editor engine (in progress)
 
-- [ ] Document model (rope buffer), multi-tab editing, save/reload, external change detection
+✅ Document model (rope buffer), multi-tab editing, save/reload, external change detection  
+
 - [ ] Syntax highlighting, line numbers, search & replace
 - [ ] Diagnostics underlines and problems navigation
 
