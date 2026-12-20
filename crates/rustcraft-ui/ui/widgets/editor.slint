@@ -31,7 +31,7 @@ export component EditorPanel inherits Rectangle {
     callback tab-closed(int);
     callback save-requested();
     callback editor-command(EditorCommand, string, bool);
-    callback pointer-pressed(length, length, length, length);
+    callback pointer-pressed(length, length, length, length, bool);
     callback find-next-requested();
     callback find-prev-requested();
     callback find-replace-requested();
@@ -236,8 +236,8 @@ export component EditorPanel inherits Rectangle {
             editor-command(command, text, extend) => {
                 root.editor-command(command, text, extend);
             }
-            pointer-pressed(x, y, char-width, line-height) => {
-                root.pointer-pressed(x, y, char-width, line-height);
+            pointer-pressed(x, y, char-width, line-height, extend) => {
+                root.pointer-pressed(x, y, char-width, line-height, extend);
             }
         }
 

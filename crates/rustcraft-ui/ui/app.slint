@@ -97,7 +97,7 @@ export component App inherits Window {
     callback tab-selected(int);
     callback tab-closed(int);
     callback editor-command(EditorCommand, string, bool);
-    callback pointer-pressed(length, length, length, length);
+    callback pointer-pressed(length, length, length, length, bool);
     callback find-next-requested();
     callback find-prev-requested();
     callback find-replace-requested();
@@ -207,8 +207,8 @@ export component App inherits Window {
                             editor-command(command, text, extend) => {
                                 root.editor-command(command, text, extend);
                             }
-                            pointer-pressed(x, y, char-width, line-height) => {
-                                root.pointer-pressed(x, y, char-width, line-height);
+                            pointer-pressed(x, y, char-width, line-height, extend) => {
+                                root.pointer-pressed(x, y, char-width, line-height, extend);
                             }
                             find-query <=> root.find-query;
                             replace-query <=> root.replace-query;

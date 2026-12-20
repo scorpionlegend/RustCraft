@@ -126,8 +126,8 @@ fn wire(inner: &Rc<Inner>) {
     });
 
     let this = inner.clone();
-    ui.on_pointer_pressed(move |x, y, char_width, line_height| {
-        this.handle_pointer_pressed(x, y, char_width, line_height)
+    ui.on_pointer_pressed(move |x, y, char_width, line_height, extend| {
+        this.handle_pointer_pressed(x, y, char_width, line_height, extend)
     });
 
     let this = inner.clone();
@@ -896,7 +896,14 @@ impl Inner {
         }
     }
 
-    fn handle_pointer_pressed(&self, x: f32, y: f32, char_width: f32, line_height: f32) {
+    fn handle_pointer_pressed(
+        &self,
+        x: f32,
+        y: f32,
+        char_width: f32,
+        line_height: f32,
+        extend: bool,
+    ) {
         if char_width <= 0.0 || line_height <= 0.0 {
             return;
         }
@@ -907,7 +914,7 @@ impl Inner {
             let Some(document) = documents.active_mut() else {
                 return;
             };
-            document.session.move_to_line_col(line, column, false);
+            document.session.move_to_line_col(line, column, extend);
         }
         self.refresh_code_view();
     }
