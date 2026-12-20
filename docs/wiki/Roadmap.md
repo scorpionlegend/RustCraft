@@ -49,7 +49,7 @@ Legend: ✅ done · 🟨 in progress · ☐ planned
 | ✅ | Terminal | integrated ConPTY/pty session with VT100 screen, key input, resize and a Terminal tab; verified against real PowerShell and cmd.exe |
 | ✅ | Lint and format | Clippy toolbar action with diagnostics in Problems, Format and Check Formatting |
 
-## Phase 6 - AI agent foundation (in progress)
+## Phase 6 - AI agent foundation (complete)
 
 | Status | Area | Details |
 | --- | --- | --- |
