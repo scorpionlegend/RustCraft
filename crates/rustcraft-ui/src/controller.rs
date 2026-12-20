@@ -17,10 +17,10 @@ use tokio::{runtime::Handle, task::JoinHandle};
 use rustcraft_cargo::{
     CargoDiagnostic, CargoEvent, CargoRequest, CargoRunner, CargoSubcommand, DiagnosticSeverity,
 };
-use rustcraft_core::permissions::PermissionManager;
+use rustcraft_core::{permissions::PermissionManager, recents::RecentProjects};
 use rustcraft_project::{
-    CreateProjectRequest, EngineArch, ProjectCategory, RustProject, create_project,
-    scan_file_tree, template_preview, toolchain,
+    ARCHIVE_EXTENSION, CreateProjectRequest, EngineArch, ProjectCategory, RustProject,
+    create_project, export_project, import_project, scan_file_tree, template_preview, toolchain,
 };
 
 use crate::{
@@ -35,6 +35,11 @@ pub struct AppController;
 impl AppController {
     /// Build the controller, wire all callbacks and open the initial project.
     pub fn new(ui: Weak<App>, runtime: Handle) {
+        let recents_path = RecentProjects::default_path();
+        let recents = recents_path
+            .as_deref()
+            .map(|path| RecentProjects::load(path).unwrap_or_default())
+            .unwrap_or_default();
         let inner = Rc::new(Inner {
             ui,
             runtime,
@@ -45,6 +50,8 @@ impl AppController {
             tree: RefCell::new(TreeViewState::default()),
             documents: RefCell::new(DocumentSet::default()),
             cargo_task: RefCell::new(None),
+            recents: RefCell::new(recents),
+            recents_path,
         });
         inner.initialize();
         wire(&inner);
@@ -61,6 +68,8 @@ struct Inner {
     tree: RefCell<TreeViewState>,
     documents: RefCell<DocumentSet>,
     cargo_task: RefCell<Option<JoinHandle<()>>>,
+    recents: RefCell<RecentProjects>,
+    recents_path: Option<PathBuf>,
 }
 
 fn wire(inner: &Rc<Inner>) {
@@ -325,6 +334,7 @@ impl Inner {
         let name = project.display_name();
         let entries = scan_file_tree(&root, 8000);
 
+        self.remember_project(&root, &name);
         *self.project.borrow_mut() = Some(project);
         *self.permissions.borrow_mut() = Some(Arc::new(PermissionManager::new(&root)));
         *self.entries.borrow_mut() = entries;
@@ -351,6 +361,84 @@ impl Inner {
                 .unwrap_or_else(|| "no toolchain detected".to_string());
             let _ = ui.upgrade_in_event_loop(move |ui| ui.set_toolchain_label(label.into()));
         });
+    }
+
+    fn remember_project(&self, root: &Path, name: &str) {
+        let mut recents = self.recents.borrow_mut();
+        recents.record(root.to_path_buf(), name.to_string());
+        if let Some(path) = &self.recents_path {
+            if let Err(err) = recents.save(path) {
+                eprintln!("cannot save recent projects: {err}");
+            }
+        }
+    }
+
+    fn open_recent(&self, action: &str) {
+        let index: usize = action
+            .trim_start_matches("recent:")
+            .parse()
+            .unwrap_or(usize::MAX);
+        let entry = self.recents.borrow().entries().get(index).cloned();
+        match entry {
+            Some(recent) => {
+                if recent.path.is_dir() {
+                    self.open_project(&recent.path);
+                } else {
+                    self.recents.borrow_mut().remove(&recent.path);
+                    if let Some(path) = &self.recents_path {
+                        let _ = self.recents.borrow().save(path);
+                    }
+                    self.set_status(&format!(
+                        "Project no longer exists: {}",
+                        recent.path.display()
+                    ));
+                }
+            }
+            None => self.set_status("Unknown recent project"),
+        }
+    }
+
+    fn open_bundle_dialog(&self) {
+        let Some(file) = rfd::FileDialog::new()
+            .set_title("Open RustCraft project bundle")
+            .add_filter("RustCraft project", &[ARCHIVE_EXTENSION])
+            .pick_file()
+        else {
+            return;
+        };
+        let Some(destination) = rfd::FileDialog::new()
+            .set_title("Extract project to")
+            .pick_folder()
+        else {
+            return;
+        };
+        match import_project(&file, &destination) {
+            Ok(root) => self.open_project(&root),
+            Err(err) => self.set_status(&format!("Cannot open bundle: {err}")),
+        }
+    }
+
+    fn export_bundle_dialog(&self) {
+        let Some(project) = self.project.borrow().clone() else {
+            self.set_status("Open a Rust project first");
+            return;
+        };
+        let default_name = format!("{}.{}", project.display_name(), ARCHIVE_EXTENSION);
+        let Some(mut target) = rfd::FileDialog::new()
+            .set_title("Export project bundle")
+            .set_file_name(&default_name)
+            .add_filter("RustCraft project", &[ARCHIVE_EXTENSION])
+            .save_file()
+        else {
+            return;
+        };
+        if target.extension().is_none() {
+            target.set_extension(ARCHIVE_EXTENSION);
+        }
+        match export_project(project.root(), &target) {
+            Ok(_) => self.set_status(&format!("Exported {}", target.display())),
+            Err(err) => self.set_status(&format!("Export failed: {err}")),
+        }
     }
 
     fn rescan_tree(&self) {
@@ -668,16 +756,43 @@ impl Inner {
         };
 
         match index {
-            0 => vec![
-                item("New Project…", "Ctrl+Shift+N", "new-project", true),
-                item("Open Project…", "", "open-project", true),
-                item("Open File…", "Ctrl+O", "open-file", true),
-                separator(),
-                item("Save", "Ctrl+S", "save", has_document),
-                item("Close Tab", "Ctrl+W", "close-tab", has_document),
-                separator(),
-                item("Exit", "Alt+F4", "exit", true),
-            ],
+            0 => {
+                let mut items = vec![
+                    item("New Project…", "Ctrl+Shift+N", "new-project", true),
+                    item("Open Project…", "", "open-project", true),
+                    item("Open Project Archive…", "", "open-bundle", true),
+                ];
+                let recents = self.recents.borrow();
+                for (index, recent) in recents.entries().iter().take(8).enumerate() {
+                    items.push(item(
+                        &format!("↻ {}", recent.name),
+                        "",
+                        &format!("recent:{index}"),
+                        true,
+                    ));
+                }
+                if !recents.is_empty() {
+                    items.push(item("Clear Recent Projects", "", "clear-recents", true));
+                }
+                drop(recents);
+                items.extend([
+                    separator(),
+                    item("Open File…", "Ctrl+O", "open-file", true),
+                    separator(),
+                    item(
+                        "Export Project as .rcraft…",
+                        "",
+                        "export-bundle",
+                        has_project,
+                    ),
+                    separator(),
+                    item("Save", "Ctrl+S", "save", has_document),
+                    item("Close Tab", "Ctrl+W", "close-tab", has_document),
+                    separator(),
+                    item("Exit", "Alt+F4", "exit", true),
+                ]);
+                items
+            }
             1 => vec![
                 item("Undo", "Ctrl+Z", "undo", false),
                 item("Redo", "Ctrl+Y", "redo", false),
@@ -726,6 +841,16 @@ impl Inner {
         match action {
             "open-project" => self.open_project_dialog(),
             "open-file" => self.open_file_dialog(),
+            "open-bundle" => self.open_bundle_dialog(),
+            "export-bundle" => self.export_bundle_dialog(),
+            "clear-recents" => {
+                self.recents.borrow_mut().clear();
+                if let Some(path) = &self.recents_path {
+                    let _ = self.recents.borrow().save(path);
+                }
+                self.set_status("Recent projects cleared");
+            }
+            other if other.starts_with("recent:") => self.open_recent(other),
             "save" => self.save_active(),
             "close-tab" => {
                 let index = self.documents.borrow().active_index();

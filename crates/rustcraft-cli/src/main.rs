@@ -13,8 +13,8 @@ use rustcraft_cargo::{
     CargoEvent, CargoRequest, CargoRunner, CargoSubcommand, OutputStream,
 };
 use rustcraft_project::{
-    CreateProjectRequest, EngineArch, ProjectCategory, RustProject, create_project,
-    scan_file_tree, toolchain,
+    ARCHIVE_EXTENSION, CreateProjectRequest, EngineArch, ProjectCategory, RustProject,
+    create_project, export_project, import_project, scan_file_tree, toolchain,
 };
 
 #[derive(Parser, Debug)]
@@ -72,6 +72,22 @@ enum Command {
     Clippy(CargoArgs),
     /// Run `cargo fmt`.
     Fmt(CargoArgs),
+    /// Export a project as a compressed .rcraft bundle.
+    Export {
+        /// Project directory (defaults to the current directory).
+        path: Option<PathBuf>,
+        /// Output archive path.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Extract a .rcraft project bundle.
+    Import {
+        /// Bundle file to extract.
+        archive: PathBuf,
+        /// Destination directory (defaults to the current directory).
+        #[arg(short, long)]
+        dest: Option<PathBuf>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -156,6 +172,8 @@ fn main() -> ExitCode {
         Command::Run(args) => run_cargo(CargoSubcommand::Run, args),
         Command::Clippy(args) => run_cargo(CargoSubcommand::Clippy, args),
         Command::Fmt(args) => run_cargo(CargoSubcommand::Fmt, args),
+        Command::Export { path, output } => cmd_export(&dir_or_cwd(path), &output),
+        Command::Import { archive, dest } => cmd_import(&archive, &dir_or_cwd(dest)),
     }
 }
 
@@ -214,6 +232,36 @@ fn cmd_tree(dir: &Path, max: usize) -> ExitCode {
         println!("{indent}{}{marker}", entry.name);
     }
     ExitCode::SUCCESS
+}
+
+fn cmd_export(project: &Path, output: &Path) -> ExitCode {
+    let mut output = output.to_path_buf();
+    if output.extension().is_none() {
+        output.set_extension(ARCHIVE_EXTENSION);
+    }
+    match export_project(project, &output) {
+        Ok(manifest) => {
+            println!("exported '{}' to {}", manifest.name, output.display());
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn cmd_import(archive: &Path, destination: &Path) -> ExitCode {
+    match import_project(archive, destination) {
+        Ok(root) => {
+            println!("extracted to {}", root.display());
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn cmd_new(parent: &Path, name: &str, category: ProjectCategory, engine_arch: EngineArch) -> ExitCode {

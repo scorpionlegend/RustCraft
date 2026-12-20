@@ -9,7 +9,9 @@ pub mod config;
 pub mod error;
 pub mod events;
 pub mod permissions;
+pub mod recents;
 pub mod tools;
 
 pub use error::CoreError;
 pub use permissions::{Capability, PermissionLevel, PermissionManager, PermissionRules};
+pub use recents::{MAX_RECENT_PROJECTS, RecentProject, RecentProjects};
