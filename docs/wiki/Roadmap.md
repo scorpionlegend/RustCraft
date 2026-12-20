@@ -11,7 +11,6 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 ✅ `rustcraft-ui`: Slint dark IDE shell (explorer, tabs, editor, build output, problems, status bar, resizable panels, menus)  
 ✅ `rustcraft-cli`: headless project and Cargo commands for humans and agents  
 ✅ Editable color theme (`theme.toml`, live reload via View > Reload Theme)  
-
 ✅ Phase tests + `cargo check`/`cargo test` clean  
 
 ## Phase 2 - Project wizard UI and Git (complete)
@@ -19,7 +18,6 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 ✅ New Project wizard dialog (all categories incl. the extension scaffold, engine architecture selection, live initial-file preview)  
 ✅ Open project / recent projects (remembered in `recent_projects.ron`, capped and de-duplicated)  
 ✅ Compressed RustCraft project bundles (`.rcraft`: ZIP/deflate container with a RON manifest, safe extraction, export/import in both the IDE and the CLI)  
-
 ✅ `rustcraft-git`: init, status, diff, stage, commit, branches, checkout, pull, push, history  
 ✅ Git tool window (changes, diffs, stage/unstage, commit, history, branches, checkout, pull/push) and status-bar branch indicator  
 
@@ -38,9 +36,7 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 ## Phase 5 - Build, run, test, terminal (complete)
 
 ✅ Build/run/test controls with cancel, streamed output, problems and a structured test results panel  
-
 ✅ Integrated terminal (ConPTY/pty): session, VT100 screen, key input, resize, Terminal tab; verified against real PowerShell and cmd.exe  
-
 ✅ Clippy and rustfmt workflows surfaced in the UI (Clippy toolbar action with diagnostics in Problems, Format, Check Formatting)  
 
 ## Phase 6 - AI agent foundation (in progress)
@@ -50,29 +46,29 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 ✅ Provider-independent model manager: OpenAI-compatible adapter, OpenRouter, Groq, Gemini, Ollama and local servers  
 🟡 Model selector, API key management (env var / OS keychain), connection testing - model selector, env-var keys and OpenCode connection testing done; OS keychain pending  
 ✅ Permission requests and Agent Activity panel  
-- [ ] Mark agent-generated changes clearly in the Git panel for review
+☐ Mark agent-generated changes clearly in the Git panel for review  
 
 ## Phase 7 - External agents: MCP server and CLI (planned)
 
-- [ ] MCP server exposing the shared IDE tool registry (file read/search/edit, Cargo, diagnostics, docs)
-- [ ] Local-access restrictions and authentication
-- [ ] CLI bridge for agents without MCP
-- [ ] Agent connection manager
+☐ MCP server exposing the shared IDE tool registry (file read/search/edit, Cargo, diagnostics, docs)  
+☐ Local-access restrictions and authentication  
+☐ CLI bridge for agents without MCP  
+☐ Agent connection manager  
 
 ## Phase 8 - AI Agent Workspace (planned)
 
-- [ ] Dedicated workspace mode: conversation, model selector, task progress, tool activity, file-modification summaries, build/test results, permission requests
-- [ ] Seamless switching with the traditional IDE without losing state
+☐ Dedicated workspace mode: conversation, model selector, task progress, tool activity, file-modification summaries, build/test results, permission requests  
+☐ Seamless switching with the traditional IDE without losing state  
 
 ## Phase 9 - Debugging and advanced tooling (planned)
 
-- [ ] LLDB debugger integration: breakpoints, call stack, variables, stepping
-- [ ] Debugger panel and run configurations
-- [ ] Benchmark/perf helpers, workspace enhancements
+☐ LLDB debugger integration: breakpoints, call stack, variables, stepping  
+☐ Debugger panel and run configurations  
+☐ Benchmark/perf helpers, workspace enhancements  
 
 ## Later (not part of the initial release)
 
-- [ ] Third-party extension system. The architecture keeps components loosely coupled and permission oriented so an extension API, loader and marketplace can be added without restructuring. Extensions are explicitly **out of scope** for the initial release.
+☐ Third-party extension system. The architecture keeps components loosely coupled and permission oriented so an extension API, loader and marketplace can be added without restructuring. Extensions are explicitly **out of scope** for the initial release.
 
 ## Principles
 
