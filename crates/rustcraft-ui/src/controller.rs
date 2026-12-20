@@ -13,7 +13,11 @@ use std::{
 };
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel, Weak};
-use tokio::{runtime::Handle, task::JoinHandle};
+use tokio::{
+    runtime::Handle,
+    sync::mpsc,
+    task::JoinHandle,
+};
 
 use rustcraft_cargo::{
     CargoDiagnostic, CargoEvent, CargoRequest, CargoRunner, CargoSubcommand, DiagnosticSeverity,
@@ -102,7 +106,13 @@ struct Inner {
     syntax: RefCell<SyntaxPalette>,
     theme_path: PathBuf,
     /// Shared with async LSP tasks: the running language server, if any.
-    lsp: Arc<Mutex<Option<LspClient>>>,
+    lsp: Arc<Mutex<Option<LspHandle>>>,
+}
+
+/// Language server plus the channel feeding its diagnostics worker.
+struct LspHandle {
+    client: LspClient,
+    diagnostics: mpsc::UnboundedSender<PathBuf>,
 }
 
 fn wire(inner: &Rc<Inner>) {
@@ -847,9 +857,7 @@ impl Inner {
             .get(index as usize)
             .map(|document| document.path.clone());
         self.documents.borrow_mut().close(index as usize);
-        if let (Some(path), Some(client)) =
-            (path, self.lsp.lock().ok().and_then(|slot| slot.clone()))
-        {
+        if let (Some(path), Some((client, _))) = (path, self.lsp_handle()) {
             let _ = client.close_document(&path);
         }
         self.refresh_documents();
@@ -1082,12 +1090,15 @@ impl Inner {
             let outcome = async {
                 let client = LspClient::start("rust-analyzer", &[], &root_for_task).await?;
                 let init = client.initialize(&root_for_task).await?;
-                spawn_diagnostics_forwarder(
+                let diagnostics = spawn_diagnostics_worker(
                     client.clone(),
                     ui_weak.clone(),
                     root_for_task.clone(),
                 );
-                *slot.lock().map_err(|_| LspError::Disconnected)? = Some(client);
+                *slot.lock().map_err(|_| LspError::Disconnected)? = Some(LspHandle {
+                    client,
+                    diagnostics,
+                });
                 Ok::<String, LspError>(init.server_name)
             }
             .await;
@@ -1109,8 +1120,20 @@ impl Inner {
         }
     }
 
+    fn lsp_handle(&self) -> Option<(LspClient, mpsc::UnboundedSender<PathBuf>)> {
+        let guard = self.lsp.lock().ok()?;
+        let handle = guard.as_ref()?;
+        Some((handle.client.clone(), handle.diagnostics.clone()))
+    }
+
     fn lsp_client(&self) -> Option<LspClient> {
-        self.lsp.lock().ok().and_then(|slot| slot.clone())
+        self.lsp_handle().map(|(client, _)| client)
+    }
+
+    fn request_diagnostics(&self, path: &Path) {
+        if let Some((_, sender)) = self.lsp_handle() {
+            let _ = sender.send(path.to_path_buf());
+        }
     }
 
     fn sync_all_documents(&self) {
@@ -1118,6 +1141,7 @@ impl Inner {
         let documents = self.documents.borrow();
         for document in documents.documents() {
             let _ = client.open_document(&document.path, &document.text());
+            self.request_diagnostics(&document.path);
         }
     }
 
@@ -1125,6 +1149,7 @@ impl Inner {
         let Some(client) = self.lsp_client() else { return };
         if let Some(document) = self.documents.borrow().active() {
             let _ = client.open_document(&document.path, &document.text());
+            self.request_diagnostics(&document.path);
         }
     }
 
@@ -1132,6 +1157,7 @@ impl Inner {
         let Some(client) = self.lsp_client() else { return };
         if let Some(document) = self.documents.borrow().active() {
             let _ = client.change_document(&document.path, &document.text());
+            self.request_diagnostics(&document.path);
         }
     }
 
@@ -1139,6 +1165,7 @@ impl Inner {
         let Some(client) = self.lsp_client() else { return };
         if let Some(document) = self.documents.borrow().active() {
             let _ = client.save_document(&document.path);
+            self.request_diagnostics(&document.path);
         }
     }
 
@@ -2220,43 +2247,73 @@ fn get_clipboard() -> Option<String> {
     clipboard.get_text().ok()
 }
 
-/// Forward LSP diagnostics to the Problems panel, aggregated per file.
-fn spawn_diagnostics_forwarder(client: LspClient, ui_weak: Weak<App>, root: PathBuf) {
-    let mut receiver = client.diagnostics_receiver();
+/// Relative, display-friendly key for a diagnostic file.
+fn file_key(path: &Path, root: &Path) -> String {
+    path.strip_prefix(root)
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| path.to_string_lossy().into_owned())
+}
+
+fn diagnostics_to_items(diagnostics: &[rustcraft_lsp::Diagnostic], file: &str) -> Vec<DiagnosticItem> {
+    diagnostics
+        .iter()
+        .map(|diagnostic| DiagnosticItem {
+            file: file.into(),
+            line: diagnostic.range.start.line as i32 + 1,
+            column: diagnostic.range.start.character as i32 + 1,
+            severity: match diagnostic.severity {
+                Some(1) => 0,
+                Some(2) => 1,
+                _ => 2,
+            },
+            message: diagnostic
+                .message
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .into(),
+        })
+        .collect()
+}
+
+/// Collect diagnostics from both LSP styles (pull on request, push when the
+/// server sends them), aggregated per file, and feed the Problems panel.
+fn spawn_diagnostics_worker(
+    client: LspClient,
+    ui_weak: Weak<App>,
+    root: PathBuf,
+) -> mpsc::UnboundedSender<PathBuf> {
+    let (sender, mut requests) = mpsc::unbounded_channel::<PathBuf>();
+    let mut pushed = client.diagnostics_receiver();
+
     tokio::spawn(async move {
         let mut by_file: HashMap<String, Vec<DiagnosticItem>> = HashMap::new();
-        while let Ok(published) = receiver.recv().await {
-            let Some(path) = rustcraft_lsp::uri_to_path(&published.uri) else {
-                continue;
+
+        loop {
+            let update: Option<(String, Vec<DiagnosticItem>)> = tokio::select! {
+                path = requests.recv() => {
+                    let Some(path) = path else { break };
+                    match client.pull_diagnostics(&path).await {
+                        Ok(diagnostics) => {
+                            let key = file_key(&path, &root);
+                            Some((key, diagnostics_to_items(&diagnostics, &file_key(&path, &root))))
+                        }
+                        Err(_) => None,
+                    }
+                }
+                published = pushed.recv() => {
+                    let Ok(published) = published else { continue };
+                    let Some(path) = rustcraft_lsp::uri_to_path(&published.uri) else { continue };
+                    let key = file_key(&path, &root);
+                    Some((key, diagnostics_to_items(&published.diagnostics, &file_key(&path, &root))))
+                }
             };
-            let relative = path
-                .strip_prefix(&root)
-                .map(|relative| relative.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|_| path.to_string_lossy().into_owned());
-            let items: Vec<DiagnosticItem> = published
-                .diagnostics
-                .iter()
-                .map(|diagnostic| DiagnosticItem {
-                    file: relative.clone().into(),
-                    line: diagnostic.range.start.line as i32 + 1,
-                    column: diagnostic.range.start.character as i32 + 1,
-                    severity: match diagnostic.severity {
-                        Some(1) => 0,
-                        Some(2) => 1,
-                        _ => 2,
-                    },
-                    message: diagnostic
-                        .message
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .into(),
-                })
-                .collect();
+
+            let Some((key, items)) = update else { continue };
             if items.is_empty() {
-                by_file.remove(&relative);
+                by_file.remove(&key);
             } else {
-                by_file.insert(relative, items);
+                by_file.insert(key, items);
             }
             let all: Vec<DiagnosticItem> = by_file.values().flatten().cloned().collect();
             let _ = ui_weak.upgrade_in_event_loop(move |ui| {
@@ -2264,4 +2321,6 @@ fn spawn_diagnostics_forwarder(client: LspClient, ui_weak: Weak<App>, root: Path
             });
         }
     });
+
+    sender
 }

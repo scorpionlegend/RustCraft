@@ -195,6 +195,7 @@ impl LspClient {
                     "completion": { "completionItem": { "snippetSupport": false } },
                     "definition": {},
                     "references": {},
+                    "diagnostic": { "dynamicRegistration": false },
                     "publishDiagnostics": {}
                 },
                 "workspace": { "workspaceFolders": true, "configuration": true }
@@ -258,6 +259,28 @@ impl LspClient {
     /// Subscribe to diagnostics notifications.
     pub fn diagnostics_receiver(&self) -> broadcast::Receiver<PublishedDiagnostics> {
         self.shared.diagnostics.subscribe()
+    }
+
+    /// Pull diagnostics for one document (`textDocument/diagnostic`).
+    ///
+    /// Modern servers such as rust-analyzer report diagnostics on demand
+    /// instead of pushing them.
+    pub async fn pull_diagnostics(&self, path: &Path) -> Result<Vec<Diagnostic>, LspError> {
+        let uri = self.uri_for(path)?;
+        let result = self
+            .request(
+                "textDocument/diagnostic",
+                json!({ "textDocument": { "uri": uri } }),
+            )
+            .await?;
+        if result.get("kind").and_then(Value::as_str) == Some("unchanged") {
+            return Ok(Vec::new());
+        }
+        let items = result
+            .get("items")
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Vec::new()));
+        Ok(serde_json::from_value(items).unwrap_or_default())
     }
 
     /// Tell the server a document was opened (or changed if already open).
@@ -445,6 +468,13 @@ impl LspClient {
 }
 
 fn handle_incoming(shared: &Arc<Shared>, message: Value) {
+    if std::env::var_os("RUSTCRAFT_LSP_TRACE").is_some() {
+        match message.get("method").and_then(Value::as_str) {
+            Some(method) => eprintln!("lsp <- {method}"),
+            None => eprintln!("lsp <- response"),
+        }
+    }
+
     if let Some(id) = message.get("id").and_then(Value::as_i64) {
         if message.get("method").is_none() {
             // Response to one of our requests.
@@ -804,6 +834,34 @@ mod tests {
             "definition did not resolve within 60 seconds"
         );
         assert!(locations.iter().any(|location| location.range.start.line == 0));
+
+        // Completion inside the call expression.
+        let completions = client.completion(&file, 2, 27).await.unwrap();
+        eprintln!("{} completion item(s)", completions.len());
+        assert!(!completions.is_empty(), "expected completion suggestions");
+
+        // References of `greet` (declaration + call).
+        let references = client.references(&file, 0, 9).await.unwrap();
+        eprintln!("{} reference(s)", references.len());
+        assert!(references.len() >= 2, "expected declaration and call site");
+
+        // Diagnostics: introduce a type error and wait for rust-analyzer.
+        let broken = "pub fn greet() -> u32 { \"oops\" }\n\npub fn caller() -> u32 { greet() }\n";
+        client.change_document(&file, broken).unwrap();
+        let mut saw_error = false;
+        for _ in 0..120 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            match client.pull_diagnostics(&file).await {
+                Ok(diagnostics) if !diagnostics.is_empty() => {
+                    eprintln!("diagnostic: {}", diagnostics[0].message);
+                    saw_error = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(err) => eprintln!("diagnostic request failed: {err}"),
+            }
+        }
+        assert!(saw_error, "no diagnostics received for the type error");
 
         client.close_document(&file).unwrap();
     }

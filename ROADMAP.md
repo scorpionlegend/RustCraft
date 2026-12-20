@@ -29,9 +29,10 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 ✅ Syntax highlighting (RustCraft code view), line numbers, search & replace  
 ✅ Diagnostics underlines and problems navigation  
 
-## Phase 4 - Rust language integration (planned)
+## Phase 4 - Rust language integration (in progress)
 
-- [ ] rust-analyzer LSP client: diagnostics, completion, go to definition, find references
+✅ rust-analyzer LSP client: diagnostics, completion, go to definition, find references (IDE wiring included, validated against live rust-analyzer)  
+
 - [ ] Toolchain manager UI (stable/beta/nightly), target management, cross-compilation settings
 - [ ] rustdoc access
 
