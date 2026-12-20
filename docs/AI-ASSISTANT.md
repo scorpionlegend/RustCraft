@@ -110,6 +110,14 @@ approval and are refused in a headless server; `--allow-edits` raises the edit
 capabilities to Allow for trusted hosts, whose own UI shows the tool call to
 the user before it runs.
 
+The default transport is stdio, which is private to the parent process. For
+clients that speak HTTP, `--http 127.0.0.1:8765 --token <secret>` serves the
+same protocol on `POST /mcp`:
+
+* the listener must be a loopback address - binding anything else is refused,
+* every request needs `Authorization: Bearer <secret>`, otherwise it gets 401,
+* notifications are acknowledged with 202 and no body.
+
 ## Configuration
 
 `config.toml` (`AgentConfig`):

@@ -5,8 +5,10 @@
 //! diagnostics and documentation. File edits stay behind the permission
 //! policy and the [`rustcraft_core::edits::ProposalBroker`].
 
+pub mod http;
 pub mod protocol;
 pub mod server;
 
+pub use http::serve_http;
 pub use protocol::PROTOCOL_VERSION;
 pub use server::McpServer;

@@ -102,6 +102,12 @@ enum Command {
         /// Allow file edits without an interactive approval prompt.
         #[arg(long)]
         allow_edits: bool,
+        /// Serve MCP over HTTP instead of stdio (loopback addresses only).
+        #[arg(long, value_name = "ADDR")]
+        http: Option<String>,
+        /// Bearer token required by the HTTP transport.
+        #[arg(long, requires = "http")]
+        token: Option<String>,
     },
 }
 
@@ -189,7 +195,12 @@ fn main() -> ExitCode {
         Command::Fmt(args) => run_cargo(CargoSubcommand::Fmt, args),
         Command::Export { path, output } => cmd_export(&dir_or_cwd(path), &output),
         Command::Import { archive, dest } => cmd_import(&archive, &dir_or_cwd(dest)),
-        Command::Mcp { path, allow_edits } => run_mcp(&dir_or_cwd(path), allow_edits),
+        Command::Mcp {
+            path,
+            allow_edits,
+            http,
+            token,
+        } => run_mcp(&dir_or_cwd(path), allow_edits, http, token),
     }
 }
 
@@ -351,8 +362,13 @@ fn run_cargo(subcommand: CargoSubcommand, args: CargoArgs) -> ExitCode {
     })
 }
 
-/// Run the MCP server for external agents on stdin/stdout.
-fn run_mcp(dir: &Path, allow_edits: bool) -> ExitCode {
+/// Run the MCP server for external agents (stdio by default, optional HTTP).
+fn run_mcp(
+    dir: &Path,
+    allow_edits: bool,
+    http: Option<String>,
+    token: Option<String>,
+) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -373,7 +389,37 @@ fn run_mcp(dir: &Path, allow_edits: bool) -> ExitCode {
         }
         let mut registry = ToolRegistry::new();
         register_default_tools(&mut registry);
-        let server = McpServer::new(registry, dir, permissions);
+        let server = Arc::new(McpServer::new(registry, dir, permissions));
+
+        if let Some(addr) = http {
+            let Some(token) = token.filter(|token| !token.trim().is_empty()) else {
+                eprintln!("error: --http requires a non-empty --token");
+                return ExitCode::FAILURE;
+            };
+            let addr: std::net::SocketAddr = match addr.parse() {
+                Ok(addr) => addr,
+                Err(err) => {
+                    eprintln!("error: invalid address '{addr}': {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let listener = match tokio::net::TcpListener::bind(addr).await {
+                Ok(listener) => listener,
+                Err(err) => {
+                    eprintln!("error: cannot listen on {addr}: {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            eprintln!("RustCraft MCP server listening on http://{addr}/mcp");
+            return match rustcraft_mcp::serve_http(server, listener, token).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+
         match server.serve_stdio().await {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
