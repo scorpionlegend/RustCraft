@@ -1,6 +1,6 @@
 # RustCraft Roadmap
 
-Legend: ✅ done · 🟡 in progress · ☐ planned
+Legend: ✅ done · 🟨 in progress · ☐ planned
 
 ## Phase 1 - Foundation and IDE shell (complete)
 
@@ -56,7 +56,7 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 | ✅ | Agent engine | Ask / Plan / Code / Build / Debug / Review modes with per-mode tool policies, a provider-independent model loop and a permission broker |
 | ✅ | Edit proposals | project context, multi-file edits, diff preview and approval flow |
 | ✅ | Model provider manager | OpenAI-compatible adapter with OpenRouter, Groq, Gemini, Ollama, LM Studio and OpenAI presets |
-| 🟡 | Model selector and API keys | selector, env-var keys and OpenCode connection testing done; OS keychain still pending |
+| 🟨 | Model selector and API keys | selector, env-var keys and OpenCode connection testing done; OS keychain still pending |
 | ✅ | Permission requests | Agent Activity panel and queued permission requests |
 | ☐ | Agent changes in the Git panel | mark generated changes clearly for review |
 
