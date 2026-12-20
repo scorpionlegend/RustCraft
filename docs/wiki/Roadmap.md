@@ -46,10 +46,9 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 ## Phase 6 - AI agent foundation (in progress)
 
 ✅ Agent engine with Ask / Plan / Code / Build / Debug / Review modes (mode tool policies, provider-independent model loop, permission broker)  
-
 ✅ Project context, multi-file edits, diff preview and approval flow  
-- [ ] Provider-independent model manager: OpenAI-compatible adapter, OpenRouter, Groq, Gemini, Ollama and local servers
-- [ ] Model selector, API key management (env var / OS keychain), connection testing
+✅ Provider-independent model manager: OpenAI-compatible adapter, OpenRouter, Groq, Gemini, Ollama and local servers  
+🟡 Model selector, API key management (env var / OS keychain), connection testing - model selector, env-var keys and OpenCode connection testing done; OS keychain pending  
 ✅ Permission requests and Agent Activity panel  
 - [ ] Mark agent-generated changes clearly in the Git panel for review
 
