@@ -124,13 +124,11 @@ impl OpenAiCompatibleProvider {
         }
     }
 
-    /// Build from stored configuration, reading the key from its env var.
+    /// Build from stored configuration, reading the key from its env var or
+    /// the OS keychain.
     pub fn from_config(config: &ProviderConfig, model: &str) -> Self {
-        let api_key = config
-            .api_key_env
-            .as_deref()
-            .and_then(|variable| std::env::var(variable).ok())
-            .filter(|key| !key.trim().is_empty());
+        let api_key =
+            rustcraft_core::secrets::provider_key(&config.id, config.api_key_env.as_deref());
         Self::new(config.id.clone(), model, config.base_url.clone(), api_key)
     }
 

@@ -344,6 +344,9 @@ fn wire(inner: &Rc<Inner>, mut chat_receiver: mpsc::UnboundedReceiver<ChatEvent>
     ui.on_opencode_url_edited(move |url| this.set_opencode_url(url.to_string()));
 
     let this = inner.clone();
+    ui.on_chat_api_key_saved(move |key| this.save_native_api_key(key.to_string()));
+
+    let this = inner.clone();
     ui.on_wizard_create_requested(move |name, parent, category, engine_arch| {
         this.create_project_from_wizard(name.as_str(), parent.as_str(), category, engine_arch)
     });
@@ -2552,6 +2555,25 @@ impl Inner {
             Some(PendingPermission::Edit { diff, .. }) => crate::chat::diff_lines(diff),
             _ => Vec::new(),
         };
+        let api_key_provider = state
+            .native_model
+            .as_ref()
+            .and_then(|model| model.split_once('/'))
+            .map(|(provider, _)| provider.to_string())
+            .unwrap_or_default();
+        let api_key_stored = if api_key_provider.is_empty() {
+            false
+        } else {
+            let env = self
+                .config
+                .borrow()
+                .agent
+                .providers
+                .iter()
+                .find(|info| info.id == api_key_provider)
+                .and_then(|info| info.api_key_env.clone());
+            rustcraft_core::secrets::provider_key(&api_key_provider, env.as_deref()).is_some()
+        };
         let native_ready = self.native_engine.borrow().is_some();
         let ready = state.ready(native_ready);
         let agent_status = match state.backend {
@@ -2574,6 +2596,8 @@ impl Inner {
             ui.set_opencode_connected(connected);
             ui.set_opencode_status(connection_status.into());
             ui.set_opencode_url(server_url.into());
+            ui.set_chat_api_key_provider(api_key_provider.into());
+            ui.set_chat_api_key_stored(api_key_stored);
             let diff: Vec<UiDiffLine> = permission_diff
                 .iter()
                 .map(|line| UiDiffLine {
@@ -2612,6 +2636,35 @@ impl Inner {
 
     fn set_opencode_url(&self, url: String) {
         self.chat.borrow_mut().opencode.server_url = url.trim().to_string();
+    }
+
+    /// Provider id of the selected RustCraft AI model (`provider/model`).
+    fn active_native_provider(&self) -> Option<String> {
+        let state = self.chat.borrow();
+        let model = state.native_model.as_ref()?;
+        let (provider, _) = model.split_once('/')?;
+        (!provider.is_empty()).then(|| provider.to_string())
+    }
+
+    /// Store an API key for the active native provider in the OS keychain.
+    fn save_native_api_key(&self, key: String) {
+        let key = key.trim().to_string();
+        if key.is_empty() {
+            return;
+        }
+        let Some(provider) = self.active_native_provider() else {
+            self.set_status("Select a RustCraft AI model before saving an API key");
+            return;
+        };
+        match rustcraft_core::secrets::set_provider_key(&provider, &key) {
+            Ok(()) => {
+                self.set_status(&format!(
+                    "API key for {provider} saved in the OS keychain"
+                ));
+                self.setup_native_agent();
+            }
+            Err(err) => self.set_status(&format!("Cannot save the API key: {err}")),
+        }
     }
 
     fn select_backend(&self, index: i32) {

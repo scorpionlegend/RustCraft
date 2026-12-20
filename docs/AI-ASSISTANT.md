@@ -99,7 +99,10 @@ opencode_url = "http://127.0.0.1:4096"
 preferred_backend = "opencode"        # or "rustcraft"
 ```
 
-API keys are never stored: providers reference an environment variable name.
+API keys are never stored in configuration files: a provider references an
+environment variable name, and keys can also be saved in the OS keychain
+(Windows Credential Manager, macOS Keychain, Secret Service) from the
+assistant's Settings tab. The environment variable wins when both exist.
 
 ## Known limitations
 

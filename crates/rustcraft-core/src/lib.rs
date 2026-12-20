@@ -11,6 +11,7 @@ pub mod error;
 pub mod events;
 pub mod permissions;
 pub mod recents;
+pub mod secrets;
 pub mod theme;
 pub mod tools;
 

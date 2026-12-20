@@ -22,6 +22,11 @@ export component AiPanel inherits Rectangle {
     in property <string> connection-status: "Not connected";
     in-out property <string> server-url: "";
 
+    // API key management for the active RustCraft AI provider.
+    in property <string> api-key-provider: "";
+    in property <bool> api-key-stored: false;
+    in-out property <string> api-key-draft: "";
+
     // Activity stream and turn state.
     in property <[string]> activity;
     in property <bool> busy: false;
@@ -42,6 +47,7 @@ export component AiPanel inherits Rectangle {
     callback reconnect-requested();
     callback permission-replied(int);
     callback server-url-edited(string);
+    callback api-key-saved(string);
     callback stop-requested();
     callback tab-changed(int);
 
@@ -478,6 +484,51 @@ export component AiPanel inherits Rectangle {
                     color: root.connected ? Theme.success : Theme.text-faint;
                     font-size: 11px;
                     wrap: word-wrap;
+                }
+
+                HSeparator { }
+
+                Text {
+                    text: "API key";
+                    color: Theme.text;
+                    font-size: Theme.font-size-small;
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: root.api-key-provider == ""
+                        ? "Select a RustCraft AI model to manage its key."
+                        : "Key for " + root.api-key-provider + (root.api-key-stored ? " (already stored)" : "");
+                    color: Theme.text-faint;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                LineEdit {
+                    enabled: root.api-key-provider != "";
+                    input-type: password;
+                    placeholder-text: root.api-key-stored
+                        ? "Stored - type to replace"
+                        : "Paste the API key";
+                    text <=> root.api-key-draft;
+                    accepted => {
+                        if (root.api-key-provider != "" && root.api-key-draft != "") {
+                            root.api-key-saved(root.api-key-draft);
+                            root.api-key-draft = "";
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    Rectangle { }
+                    ToolButton {
+                        label: "Save key";
+                        enabled: root.api-key-provider != "" && root.api-key-draft != "";
+                        clicked => {
+                            root.api-key-saved(root.api-key-draft);
+                            root.api-key-draft = "";
+                        }
+                    }
                 }
 
                 HSeparator { }
