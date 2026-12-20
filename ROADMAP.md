@@ -13,9 +13,10 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 
 ✅ Phase tests + `cargo check`/`cargo test` clean  
 
-## Phase 2 - Project wizard UI and Git (planned)
+## Phase 2 - Project wizard UI and Git (in progress)
 
-- [ ] New Project wizard dialog (all categories, engine architecture selection)
+✅ New Project wizard dialog (all categories incl. the extension scaffold, engine architecture selection, live initial-file preview)  
+
 - [ ] Open project / recent projects
 - [ ] `rustcraft-git`: init, status, diff, stage, commit, branches, checkout, pull, push, history
 - [ ] Git panel and status-bar branch indicator; agent changes clearly marked

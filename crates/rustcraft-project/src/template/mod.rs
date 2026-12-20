@@ -7,6 +7,7 @@
 
 mod apps;
 mod engine;
+mod extension;
 mod systems;
 mod workspace;
 
@@ -24,11 +25,12 @@ pub enum ProjectCategory {
     Embedded,
     Game,
     Workspace,
+    Extension,
 }
 
 impl ProjectCategory {
     /// All categories in wizard display order.
-    pub const ALL: [ProjectCategory; 9] = [
+    pub const ALL: [ProjectCategory; 10] = [
         ProjectCategory::Cli,
         ProjectCategory::Desktop,
         ProjectCategory::Library,
@@ -38,6 +40,7 @@ impl ProjectCategory {
         ProjectCategory::Embedded,
         ProjectCategory::Game,
         ProjectCategory::Workspace,
+        ProjectCategory::Extension,
     ];
 
     pub fn label(self) -> &'static str {
@@ -51,6 +54,7 @@ impl ProjectCategory {
             ProjectCategory::Embedded => "Embedded Application",
             ProjectCategory::Game => "Game",
             ProjectCategory::Workspace => "Cargo Workspace",
+            ProjectCategory::Extension => "RustCraft Extension",
         }
     }
 
@@ -67,7 +71,15 @@ impl ProjectCategory {
             ProjectCategory::Embedded => "no_std firmware for Cortex-M microcontrollers.",
             ProjectCategory::Game => "Real-time game loop using macroquad.",
             ProjectCategory::Workspace => "Multi-crate Cargo workspace.",
+            ProjectCategory::Extension => {
+                "Scaffold for a future RustCraft extension (extension API not yet available)."
+            }
         }
+    }
+
+    /// Whether this category offers engine architecture selection.
+    pub fn supports_engine_arch(self) -> bool {
+        matches!(self, ProjectCategory::Engine)
     }
 }
 
@@ -174,10 +186,64 @@ pub fn create_project(request: &CreateProjectRequest) -> Result<PathBuf, Templat
         ProjectCategory::OsKernel => systems::kernel(&root, name)?,
         ProjectCategory::Embedded => systems::embedded(&root, name)?,
         ProjectCategory::Workspace => workspace::create(&root, name)?,
+        ProjectCategory::Extension => extension::create(&root, name)?,
     }
 
     write_file(&root, ".gitignore", "/target\n**/*.rs.bk\n")?;
     Ok(root)
+}
+
+/// Files and folders a template creates, relative to the project root.
+///
+/// The template is generated in a temporary directory and removed again, so
+/// the preview always matches what [`create_project`] really writes.
+pub fn template_preview(
+    category: ProjectCategory,
+    engine_arch: EngineArch,
+) -> Result<Vec<String>, TemplateError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    let unique = format!(
+        "rustcraft-preview-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
+    let base = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&base)?;
+
+    let request = CreateProjectRequest {
+        parent_dir: base.clone(),
+        name: "preview-project".into(),
+        category,
+        engine_arch,
+    };
+    let result = create_project(&request);
+
+    let files = match &result {
+        Ok(root) => walkdir::WalkDir::new(root)
+            .min_depth(1)
+            .into_iter()
+            .filter_map(Result::ok)
+            .map(|entry| {
+                let relative = entry
+                    .path()
+                    .strip_prefix(root)
+                    .unwrap_or(entry.path())
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if entry.file_type().is_dir() {
+                    format!("{relative}/")
+                } else {
+                    relative
+                }
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    let _ = std::fs::remove_dir_all(&base);
+    result?;
+    Ok(files)
 }
 
 /// Write `content` to `root/relative`, creating parent directories.
@@ -274,5 +340,46 @@ mod tests {
         let root = create_project(&request).unwrap();
         assert!(root.join(".cargo/config.toml").exists());
         assert!(root.join("src/main.rs").exists());
+    }
+
+    #[test]
+    fn creates_extension_scaffold() {
+        let dir = tempfile::tempdir().unwrap();
+        let request =
+            CreateProjectRequest::new(dir.path(), "my-extension", ProjectCategory::Extension);
+        let root = create_project(&request).unwrap();
+        let source = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
+        assert!(source.contains("my-extension"));
+        assert!(source.contains("extension API is not available yet"));
+    }
+
+    #[test]
+    fn only_engine_supports_architecture_selection() {
+        assert!(ProjectCategory::Engine.supports_engine_arch());
+        assert!(!ProjectCategory::Extension.supports_engine_arch());
+        assert_eq!(ProjectCategory::ALL.len(), 10);
+    }
+
+    #[test]
+    fn every_category_generates_a_complete_preview() {
+        for category in ProjectCategory::ALL {
+            let archs: &[EngineArch] = if category.supports_engine_arch() {
+                &EngineArch::ALL
+            } else {
+                &[EngineArch::Library]
+            };
+            for &arch in archs {
+                let files = template_preview(category, arch).unwrap();
+                assert!(!files.is_empty(), "{category:?} produced no files");
+                assert!(
+                    files.iter().any(|f| f == "Cargo.toml"),
+                    "{category:?} is missing Cargo.toml"
+                );
+                assert!(
+                    files.iter().any(|f| f == ".gitignore"),
+                    "{category:?} is missing .gitignore"
+                );
+            }
+        }
     }
 }

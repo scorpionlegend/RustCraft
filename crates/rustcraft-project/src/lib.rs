@@ -14,4 +14,6 @@ pub mod toolchain;
 
 pub use discovery::{ManifestInfo, ProjectKind, RustProject};
 pub use file_tree::{FileEntry, scan_file_tree};
-pub use template::{CreateProjectRequest, EngineArch, ProjectCategory, create_project};
+pub use template::{
+    CreateProjectRequest, EngineArch, ProjectCategory, create_project, template_preview,
+};

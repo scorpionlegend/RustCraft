@@ -18,10 +18,13 @@ use rustcraft_cargo::{
     CargoDiagnostic, CargoEvent, CargoRequest, CargoRunner, CargoSubcommand, DiagnosticSeverity,
 };
 use rustcraft_core::permissions::PermissionManager;
-use rustcraft_project::{RustProject, scan_file_tree, toolchain};
+use rustcraft_project::{
+    CreateProjectRequest, EngineArch, ProjectCategory, RustProject, create_project,
+    scan_file_tree, template_preview, toolchain,
+};
 
 use crate::{
-    App, ChatMessage, DiagnosticItem, EditorTab, ExplorerEntry, MenuItemData,
+    App, CategoryInfo, ChatMessage, DiagnosticItem, EditorTab, ExplorerEntry, MenuItemData,
     documents::{Document, DocumentSet, display_path},
     tree_view::{TreeViewState, visible_entries},
 };
@@ -127,6 +130,39 @@ fn wire(inner: &Rc<Inner>) {
     ui.on_chat_send(move |_text| {
         this.set_status("Configure a model provider to use the AI assistant")
     });
+
+    let this = inner.clone();
+    ui.on_wizard_create_requested(move |name, parent, category, engine_arch| {
+        this.create_project_from_wizard(
+            name.as_str(),
+            parent.as_str(),
+            category,
+            engine_arch,
+        )
+    });
+
+    let this = inner.clone();
+    ui.on_wizard_cancel_requested(move || {
+        this.update_ui(|ui| ui.set_wizard_visible(false));
+    });
+
+    let this = inner.clone();
+    ui.on_wizard_browse_requested(move |parent| {
+        let mut dialog = rfd::FileDialog::new().set_title("Choose project location");
+        if !parent.is_empty() {
+            dialog = dialog.set_directory(parent.as_str());
+        }
+        if let Some(folder) = dialog.pick_folder() {
+            let folder = folder.to_string_lossy().into_owned();
+            this.update_ui(move |ui| ui.set_wizard_parent(folder.into()));
+        }
+    });
+
+    let this = inner.clone();
+    ui.on_wizard_category_changed(move |index| this.update_wizard_preview(Some(index), None));
+
+    let this = inner.clone();
+    ui.on_wizard_engine_arch_changed(move |index| this.update_wizard_preview(None, Some(index)));
 }
 
 impl Inner {
@@ -138,7 +174,25 @@ impl Inner {
             ui.set_chat(ModelRc::new(VecModel::from(Vec::<ChatMessage>::new())));
             ui.set_menu_items(ModelRc::new(VecModel::from(Vec::<MenuItemData>::new())));
         });
+        self.initialize_wizard();
         self.open_initial_project();
+    }
+
+    fn initialize_wizard(&self) {
+        let categories: Vec<CategoryInfo> = ProjectCategory::ALL
+            .iter()
+            .map(|category| CategoryInfo {
+                label: category.label().into(),
+                description: category.description().into(),
+                has_engine_arch: category.supports_engine_arch(),
+            })
+            .collect();
+        let archs: Vec<slint::SharedString> =
+            EngineArch::ALL.iter().map(|arch| arch.label().into()).collect();
+        self.update_ui(move |ui| {
+            ui.set_wizard_categories(ModelRc::new(VecModel::from(categories)));
+            ui.set_wizard_engine_archs(ModelRc::new(VecModel::from(archs)));
+        });
     }
 
     fn open_initial_project(&self) {
@@ -148,6 +202,92 @@ impl Inner {
         } else {
             self.set_status("Open a Rust project to begin");
         }
+    }
+
+    fn open_wizard(&self) {
+        let parent = match self.project.borrow().as_ref() {
+            Some(project) => project
+                .root()
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| project.root().to_path_buf()),
+            None => std::env::current_dir().unwrap_or_default(),
+        };
+        let parent_text = parent.to_string_lossy().into_owned();
+        self.update_ui(move |ui| {
+            ui.set_wizard_name("".into());
+            ui.set_wizard_parent(parent_text.into());
+            ui.set_wizard_category(0);
+            ui.set_wizard_engine_arch(0);
+            ui.set_wizard_error("".into());
+            ui.set_wizard_visible(true);
+        });
+        self.update_wizard_preview(Some(0), Some(0));
+    }
+
+    fn update_wizard_preview(&self, category: Option<i32>, engine_arch: Option<i32>) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let category_index = category.unwrap_or_else(|| ui.get_wizard_category());
+        let arch_index = engine_arch.unwrap_or_else(|| ui.get_wizard_engine_arch());
+        drop(ui);
+
+        let category = ProjectCategory::ALL
+            .get(category_index.max(0) as usize)
+            .copied()
+            .unwrap_or(ProjectCategory::Cli);
+        let arch = EngineArch::ALL
+            .get(arch_index.max(0) as usize)
+            .copied()
+            .unwrap_or_default();
+        let files: Vec<slint::SharedString> = template_preview(category, arch)
+            .unwrap_or_default()
+            .iter()
+            .map(|file| file.as_str().into())
+            .collect();
+        let show_engine = category.supports_engine_arch();
+        self.update_ui(move |ui| {
+            ui.set_wizard_show_engine_arch(show_engine);
+            ui.set_wizard_preview_files(ModelRc::new(VecModel::from(files)));
+        });
+    }
+
+    fn create_project_from_wizard(&self, name: &str, parent: &str, category: i32, engine_arch: i32) {
+        let Some(category) = ProjectCategory::ALL.get(category.max(0) as usize).copied() else {
+            self.set_wizard_error("Unknown project category");
+            return;
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            self.set_wizard_error("Project name is required");
+            return;
+        }
+        if parent.trim().is_empty() {
+            self.set_wizard_error("Project location is required");
+            return;
+        }
+
+        let mut request = CreateProjectRequest::new(PathBuf::from(parent), name, category);
+        request.engine_arch = EngineArch::ALL
+            .get(engine_arch.max(0) as usize)
+            .copied()
+            .unwrap_or_default();
+
+        match create_project(&request) {
+            Ok(root) => {
+                self.update_ui(|ui| {
+                    ui.set_wizard_visible(false);
+                    ui.set_wizard_error("".into());
+                });
+                self.open_project(&root);
+                self.set_status(&format!("Created project {}", root.display()));
+            }
+            Err(err) => self.set_wizard_error(&err.to_string()),
+        }
+    }
+
+    fn set_wizard_error(&self, message: &str) {
+        let message = message.to_string();
+        self.update_ui(move |ui| ui.set_wizard_error(message.into()));
     }
 
     fn open_project_dialog(&self) {
@@ -608,9 +748,7 @@ impl Inner {
             "clippy" => self.start_cargo(CargoSubcommand::Clippy),
             "format" => self.start_cargo(CargoSubcommand::Fmt),
             "stop" => self.stop_cargo(),
-            "new-project" => self.set_status(
-                "The New Project wizard UI arrives in Phase 2 - use `rustcraft-cli new` meanwhile",
-            ),
+            "new-project" => self.open_wizard(),
             "about" => self.set_status(
                 "RustCraft 0.1.0 - Rust IDE with first-class AI agent integration",
             ),
