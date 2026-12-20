@@ -15,7 +15,7 @@ use std::{
     thread,
 };
 
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, SlavePty, native_pty_system};
 use vt100::Parser;
 
 /// Default number of scrollback lines kept in the emulator.
@@ -155,6 +155,9 @@ pub struct TerminalSession {
     parser: Arc<Mutex<Parser>>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     master: Box<dyn MasterPty + Send>,
+    /// Kept alive on purpose: some platforms misbehave when the slave handle
+    /// closes before the child exits.
+    _slave: Box<dyn SlavePty + Send>,
     child: Box<dyn Child + Send + Sync>,
     generation: Arc<AtomicU64>,
     reader: Option<thread::JoinHandle<()>>,
@@ -197,7 +200,6 @@ impl TerminalSession {
             .slave
             .spawn_command(command)
             .map_err(|err| TerminalError::Spawn(err.to_string()))?;
-        drop(pair.slave);
 
         let mut reader = pair
             .master
@@ -243,6 +245,7 @@ impl TerminalSession {
             parser,
             writer: Arc::new(Mutex::new(writer)),
             master: pair.master,
+            _slave: pair.slave,
             child,
             generation,
             reader: Some(reader_thread),
@@ -373,6 +376,7 @@ mod tests {
         assert_eq!(run.background, TerminalColor::Indexed(4));
     }
 
+    #[cfg(windows)]
     #[test]
     #[ignore = "spawns a real shell through ConPTY/pty"]
     fn spawns_a_shell_and_shows_output() {
@@ -404,6 +408,7 @@ mod tests {
         assert!(seen, "shell output not observed; screen was: {last_text:?}");
     }
 
+    #[cfg(windows)]
     #[test]
     #[ignore = "spawns cmd.exe through ConPTY/pty"]
     fn cmd_exe_produces_output() {

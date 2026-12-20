@@ -1576,10 +1576,12 @@ impl Inner {
             self.set_status("No generated documentation - run Tools > Generate Documentation first");
             return;
         }
-        let url = format!(
-            "file:///{}",
-            target.to_string_lossy().replace('\\', "/")
-        );
+        let path_text = target.to_string_lossy().replace('\\', "/");
+        let url = if path_text.starts_with('/') {
+            format!("file://{path_text}")
+        } else {
+            format!("file:///{path_text}")
+        };
         match webbrowser::open(&url) {
             Ok(()) => self.set_status(&format!("Opened {}", target.display())),
             Err(err) => self.set_status(&format!("Cannot open documentation: {err}")),
