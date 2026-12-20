@@ -210,6 +210,9 @@ impl TerminalSession {
             .take_writer()
             .map_err(|err| TerminalError::Spawn(err.to_string()))?;
 
+        let writer = Arc::new(Mutex::new(writer));
+        let reader_writer = writer.clone();
+
         let parser = Arc::new(Mutex::new(Parser::new(
             nz(rows),
             nz(cols),
@@ -232,8 +235,32 @@ impl TerminalSession {
                         break;
                     }
                     Ok(read) => {
+                        let chunk = &buffer[..read];
+                        let mut replies: Vec<String> = Vec::new();
                         if let Ok(mut parser) = reader_parser.lock() {
-                            parser.process(&buffer[..read]);
+                            parser.process(chunk);
+                            // Answer terminal queries. PowerShell (and other
+                            // shells) ask for the cursor position with
+                            // ESC[6n at startup and block until the terminal
+                            // replies ESC[{row};{col}R.
+                            if chunk.windows(4).any(|w| w == b"\x1b[6n") {
+                                let (row, col) = parser.screen().cursor_position();
+                                replies.push(format!("\x1b[{};{}R", row + 1, col + 1));
+                            }
+                            // Primary device attributes (ESC[c / ESC[0c).
+                            if chunk.windows(3).any(|w| w == b"\x1bc")
+                                || chunk.windows(4).any(|w| w == b"\x1b[0c")
+                            {
+                                replies.push("\x1b[?65;1;9c".to_string());
+                            }
+                        }
+                        if !replies.is_empty() {
+                            if let Ok(mut writer) = reader_writer.lock() {
+                                for reply in replies {
+                                    let _ = writer.write_all(reply.as_bytes());
+                                }
+                                let _ = writer.flush();
+                            }
                         }
                         reader_generation.fetch_add(1, Ordering::SeqCst);
                     }
@@ -243,7 +270,7 @@ impl TerminalSession {
 
         Ok(Self {
             parser,
-            writer: Arc::new(Mutex::new(writer)),
+            writer,
             master: pair.master,
             _slave: pair.slave,
             child,
