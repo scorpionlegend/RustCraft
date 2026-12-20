@@ -47,6 +47,8 @@ export component App inherits Window {
     in-out property <bool> completion-visible: false;
     in-out property <[CompletionItemData]> completion-items;
     in-out property <int> completion-selected: 0;
+    in-out property <bool> docs-visible: false;
+    in-out property <string> docs-text: "";
     in-out property <bool> has-document: false;
     in-out property <bool> document-modified: false;
     in-out property <string> output-text: "";
@@ -125,6 +127,7 @@ export component App inherits Window {
     callback find-close-requested();
     callback find-query-changed(string);
     callback completion-accepted(int);
+    callback docs-close-requested();
     callback lsp-navigate(string, int, int);
     callback lsp-ready(bool, string);
 
@@ -252,6 +255,9 @@ export component App inherits Window {
                             completion-items: root.completion-items;
                             completion-selected: root.completion-selected;
                             completion-accepted(index) => { root.completion-accepted(index); }
+                            docs-visible: root.docs-visible;
+                            docs-text: root.docs-text;
+                            docs-close-requested => { root.docs-close-requested(); }
                             find-next-requested => { root.find-next-requested(); }
                             find-prev-requested => { root.find-prev-requested(); }
                             find-replace-requested => { root.find-replace-requested(); }

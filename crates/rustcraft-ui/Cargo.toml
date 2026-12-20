@@ -22,6 +22,7 @@ arboard = "3"
 rfd = "0.18"
 slint = "1.19"
 tokio.workspace = true
+webbrowser = "1"
 
 [build-dependencies]
 slint-build = "1.19"

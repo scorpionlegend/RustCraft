@@ -1,4 +1,4 @@
-import { LineEdit, ListView } from "std-widgets.slint";
+import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { CaretPos, CodeSpan, CompletionItemData, EditorCommand, EditorTab, SelectionRect, UnderlineRect } from "../types.slint";
 import { IconButton, ToolButton } from "controls.slint";
@@ -30,6 +30,8 @@ export component EditorPanel inherits Rectangle {
     in property <bool> completion-visible: false;
     in property <[CompletionItemData]> completion-items;
     in property <int> completion-selected: 0;
+    in property <bool> docs-visible: false;
+    in property <string> docs-text: "";
 
     callback tab-selected(int);
     callback tab-closed(int);
@@ -37,6 +39,7 @@ export component EditorPanel inherits Rectangle {
     callback editor-command(EditorCommand, string, bool);
     callback pointer-pressed(length, length, length, length, int);
     callback completion-accepted(int);
+    callback docs-close-requested();
     callback find-next-requested();
     callback find-prev-requested();
     callback find-replace-requested();
@@ -316,6 +319,55 @@ export component EditorPanel inherits Rectangle {
                 item-touch := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { root.completion-accepted(i); }
+                }
+            }
+        }
+    }
+
+    // Documentation popup (rustdoc from rust-analyzer hover).
+    if root.docs-visible : Rectangle {
+        x: root.width - self.width - 12px;
+        y: 40px;
+        width: min(480px, root.width - 24px);
+        height: min(280px, root.height / 2);
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: 4px;
+
+        VerticalLayout {
+            Rectangle {
+                height: 24px;
+                background: Theme.panel-alt;
+
+                HorizontalLayout {
+                    padding-left: 8px;
+
+                    Text {
+                        text: "Documentation";
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle { }
+
+                    IconButton {
+                        glyph: "✕";
+                        clicked => { root.docs-close-requested(); }
+                    }
+                }
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+
+                Text {
+                    text: root.docs-text;
+                    color: Theme.text;
+                    font-family: Theme.mono-font;
+                    font-size: 11px;
+                    vertical-alignment: top;
                 }
             }
         }

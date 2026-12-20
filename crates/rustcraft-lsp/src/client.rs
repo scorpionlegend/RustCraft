@@ -261,8 +261,29 @@ impl LspClient {
         self.shared.diagnostics.subscribe()
     }
 
-    /// Pull diagnostics for one document (`textDocument/diagnostic`).
+    /// Documentation text for the symbol at a position (`textDocument/hover`).
     ///
+    /// Returns rustdoc rendered as markdown by rust-analyzer.
+    pub async fn hover(
+        &self,
+        path: &Path,
+        line: usize,
+        char_column: usize,
+    ) -> Result<Option<String>, LspError> {
+        let uri = self.uri_for(path)?;
+        let position = self.position_for(path, line, char_column)?;
+        let result = self
+            .request(
+                "textDocument/hover",
+                json!({ "textDocument": { "uri": uri }, "position": position }),
+            )
+            .await?;
+        Ok(extract_hover_text(
+            result.get("contents").unwrap_or(&Value::Null),
+        ))
+    }
+
+    /// Pull diagnostics for one document (`textDocument/diagnostic`).    ///
     /// Modern servers such as rust-analyzer report diagnostics on demand
     /// instead of pushing them.
     pub async fn pull_diagnostics(&self, path: &Path) -> Result<Vec<Diagnostic>, LspError> {
@@ -525,6 +546,26 @@ fn handle_incoming(shared: &Arc<Shared>, message: Value) {
     }
 }
 
+/// Flatten LSP hover contents (`MarkupContent`, `MarkedString` or arrays).
+fn extract_hover_text(contents: &Value) -> Option<String> {
+    match contents {
+        Value::String(text) => Some(text.clone()),
+        Value::Object(map) => map
+            .get("value")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().filter_map(extract_hover_text).collect();
+            if parts.is_empty() {
+                None
+            } else {
+                Some(parts.join("\n\n"))
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Parse `Location | Location[] | LocationLink[] | null` responses.
 fn parse_locations(value: &Value) -> Vec<Location> {
     match value {
@@ -668,6 +709,19 @@ mod tests {
                     )
                     .await;
                 }
+                "textDocument/hover" => {
+                    respond(
+                        &mut writer,
+                        id,
+                        json!({
+                            "contents": {
+                                "kind": "markdown",
+                                "value": "```rust\npub fn greet() -> u32\n```\n\nReturns 42."
+                            }
+                        }),
+                    )
+                    .await;
+                }
                 "textDocument/definition" => {
                     respond(
                         &mut writer,
@@ -743,6 +797,9 @@ mod tests {
         let references = client.references(&file, 0, 3).await.unwrap();
         assert_eq!(references.len(), 2);
 
+        let hover = client.hover(&file, 0, 9).await.unwrap().unwrap();
+        assert!(hover.contains("pub fn greet"), "hover: {hover}");
+
         client.close_document(&file).unwrap();
     }
 
@@ -762,6 +819,20 @@ mod tests {
         assert_eq!(position, Position { line: 0, character: 3 });
         let position = position_at(&['a', '\n', 'b'], 2);
         assert_eq!(position, Position { line: 1, character: 0 });
+    }
+
+    #[test]
+    fn extracts_hover_shapes() {
+        assert_eq!(extract_hover_text(&json!("plain")), Some("plain".into()));
+        assert_eq!(
+            extract_hover_text(&json!({ "kind": "markdown", "value": "**doc**" })),
+            Some("**doc**".into())
+        );
+        assert_eq!(
+            extract_hover_text(&json!(["a", { "value": "b" }])),
+            Some("a\n\nb".into())
+        );
+        assert_eq!(extract_hover_text(&Value::Null), None);
     }
 
     #[tokio::test]
@@ -834,6 +905,22 @@ mod tests {
             "definition did not resolve within 60 seconds"
         );
         assert!(locations.iter().any(|location| location.range.start.line == 0));
+
+        // Hover documentation (rustdoc) for the declared function.
+        let mut hover = None;
+        for _ in 0..10 {
+            match client.hover(&file, 0, 9).await {
+                Ok(found) if found.is_some() => {
+                    hover = found;
+                    break;
+                }
+                Ok(_) => {}
+                Err(err) => eprintln!("hover failed: {err}"),
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        eprintln!("hover: {:?}", hover.as_deref().unwrap_or(""));
+        assert!(hover.is_some(), "expected hover documentation");
 
         // Completion inside the call expression.
         let completions = client.completion(&file, 2, 27).await.unwrap();

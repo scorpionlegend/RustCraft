@@ -4115,6 +4115,7 @@ dependencies = [
  "slint-build",
  "tempfile",
  "tokio",
+ "webbrowser",
 ]
 
 [[package]]
