@@ -109,6 +109,34 @@ enum Command {
         #[arg(long, requires = "http")]
         token: Option<String>,
     },
+    /// Use the shared IDE tools directly (for agents without MCP).
+    Tools {
+        #[command(subcommand)]
+        command: ToolsCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum ToolsCommand {
+    /// List the available tools.
+    List {
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Call one tool with JSON input.
+    Call {
+        /// Tool name (see `tools list`).
+        name: String,
+        /// JSON object passed as the tool input (default: {}).
+        #[arg(long)]
+        input: Option<String>,
+        /// Project directory (defaults to the current directory).
+        path: Option<PathBuf>,
+        /// Allow file edits without an interactive approval prompt.
+        #[arg(long)]
+        allow_edits: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -201,6 +229,7 @@ fn main() -> ExitCode {
             http,
             token,
         } => run_mcp(&dir_or_cwd(path), allow_edits, http, token),
+        Command::Tools { command } => run_tools(command),
     }
 }
 
@@ -380,13 +409,7 @@ fn run_mcp(
         }
     };
     runtime.block_on(async {
-        let permissions = Arc::new(PermissionManager::new(dir));
-        if allow_edits {
-            let mut rules = permissions.rules();
-            rules.set(Capability::EditFiles, PermissionLevel::Allow);
-            rules.set(Capability::DeleteFiles, PermissionLevel::Allow);
-            permissions.set_rules(rules);
-        }
+        let permissions = project_permissions(dir, allow_edits);
         let mut registry = ToolRegistry::new();
         register_default_tools(&mut registry);
         let server = Arc::new(McpServer::new(registry, dir, permissions));
@@ -428,4 +451,89 @@ fn run_mcp(
             }
         }
     })
+}
+
+/// Permission policy for headless tool use.
+fn project_permissions(dir: &Path, allow_edits: bool) -> Arc<PermissionManager> {
+    let permissions = Arc::new(PermissionManager::new(dir));
+    if allow_edits {
+        let mut rules = permissions.rules();
+        rules.set(Capability::EditFiles, PermissionLevel::Allow);
+        rules.set(Capability::DeleteFiles, PermissionLevel::Allow);
+        permissions.set_rules(rules);
+    }
+    permissions
+}
+
+/// List the shared tools or run one of them, for agents without MCP.
+fn run_tools(command: ToolsCommand) -> ExitCode {
+    let mut registry = ToolRegistry::new();
+    register_default_tools(&mut registry);
+    match command {
+        ToolsCommand::List { json } => {
+            if json {
+                let tools: Vec<_> = registry
+                    .list()
+                    .into_iter()
+                    .map(|tool| {
+                        serde_json::json!({
+                            "name": tool.name(),
+                            "description": tool.description(),
+                            "inputSchema": tool.input_schema(),
+                        })
+                    })
+                    .collect();
+                println!("{}", serde_json::json!({ "tools": tools }));
+            } else {
+                for tool in registry.list() {
+                    println!("{}\t{}", tool.name(), tool.description());
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        ToolsCommand::Call {
+            name,
+            input,
+            path,
+            allow_edits,
+        } => {
+            let dir = dir_or_cwd(path);
+            let input = match input {
+                Some(raw) => match serde_json::from_str(&raw) {
+                    Ok(input) => input,
+                    Err(err) => {
+                        eprintln!("error: invalid JSON input: {err}");
+                        return ExitCode::FAILURE;
+                    }
+                },
+                None => serde_json::json!({}),
+            };
+            let runtime = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            runtime.block_on(async {
+                let permissions = project_permissions(&dir, allow_edits);
+                match rustcraft_tools::call_tool(&registry, &dir, permissions, &name, input).await {
+                    Ok(output) => {
+                        print!("{}", output.content);
+                        if !output.content.ends_with('\n') {
+                            println!();
+                        }
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        eprintln!("error: {err}");
+                        ExitCode::FAILURE
+                    }
+                }
+            })
+        }
+    }
 }

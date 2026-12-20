@@ -3,47 +3,36 @@
 use std::{path::PathBuf, sync::Arc};
 
 use rustcraft_core::{
-    edits::ProposalBroker,
-    events::IdeEvent,
     permissions::PermissionManager,
-    tools::{ToolContext, ToolRegistry},
+    tools::{ToolError, ToolRegistry},
 };
 use serde_json::{Value, json};
-use tokio::sync::broadcast;
 
 use crate::protocol;
 
 /// MCP server fronting the shared IDE tool registry.
 pub struct McpServer {
     registry: ToolRegistry,
-    context: ToolContext,
+    root: PathBuf,
+    permissions: Arc<PermissionManager>,
 }
 
 impl McpServer {
     /// Build the server for one project.
     ///
-    /// Must be called inside a Tokio runtime: a task answers edit proposals
-    /// as they are raised. Tools only propose edits after the permission
-    /// policy allowed the operation, so the task accepts every proposal -
-    /// the MCP host shows the tool call to its user before it runs.
+    /// Edits raised by tools are answered automatically once the permission
+    /// policy allowed them - the MCP host shows the tool call to its user
+    /// before it runs.
     pub fn new(
         registry: ToolRegistry,
         root: impl Into<PathBuf>,
         permissions: Arc<PermissionManager>,
     ) -> Self {
-        let root = root.into();
-        let (events, mut receiver) = broadcast::channel(64);
-        let proposals = Arc::new(ProposalBroker::default());
-        let resolver = proposals.clone();
-        tokio::spawn(async move {
-            while let Ok(event) = receiver.recv().await {
-                if let IdeEvent::FileEditProposed { proposal_id, .. } = event {
-                    resolver.resolve(proposal_id, true);
-                }
-            }
-        });
-        let context = ToolContext::new(root, permissions, events).with_proposals(proposals);
-        Self { registry, context }
+        Self {
+            registry,
+            root: root.into(),
+            permissions,
+        }
     }
 
     /// Handle one decoded JSON-RPC message.
@@ -104,13 +93,18 @@ impl McpServer {
             .get("arguments")
             .cloned()
             .unwrap_or_else(|| json!({}));
-        let Some(tool) = self.registry.get(name) else {
-            return Ok(tool_result(format!("unknown tool '{name}'"), true));
-        };
-        Ok(match tool.call(&self.context, arguments).await {
-            Ok(output) => tool_result(output.content, false),
-            Err(err) => tool_result(err.to_string(), true),
-        })
+        match rustcraft_tools::call_tool(
+            &self.registry,
+            &self.root,
+            self.permissions.clone(),
+            name,
+            arguments,
+        )
+        .await
+        {
+            Ok(output) => Ok(tool_result(output.content, false)),
+            Err(err) => Ok(tool_result(err.to_string(), true)),
+        }
     }
 
     /// Serve newline-delimited JSON-RPC on stdin/stdout until EOF.

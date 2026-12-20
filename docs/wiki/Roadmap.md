@@ -66,7 +66,7 @@ Legend: ✅ done · 🟨 in progress · ☐ planned
 | --- | --- | --- |
 | ✅ | MCP server | stdio JSON-RPC server (`rustcraft-cli mcp`) exposing the shared IDE tool registry (file read/search/edit, Cargo, diagnostics, docs) |
 | ✅ | Access control | HTTP transport restricted to loopback addresses with bearer-token authentication |
-| ☐ | CLI bridge | for agents without MCP |
+| ✅ | CLI bridge | `rustcraft-cli tools list/call` drives the same registry from the shell for agents without MCP |
 | ☐ | Connection manager | for external agents |
 
 ## Phase 8 - AI Agent Workspace (planned)

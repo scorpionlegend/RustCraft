@@ -8,9 +8,9 @@ description = "MCP server exposing RustCraft's shared IDE tool registry to exter
 
 [dependencies]
 rustcraft-core.workspace = true
+rustcraft-tools.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-rustcraft-tools.workspace = true
 tempfile = "3"

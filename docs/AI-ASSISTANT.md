@@ -118,6 +118,17 @@ same protocol on `POST /mcp`:
 * every request needs `Authorization: Bearer <secret>`, otherwise it gets 401,
 * notifications are acknowledged with 202 and no body.
 
+Agents that cannot speak MCP use the same tools through the CLI instead:
+
+```sh
+rustcraft-cli tools list            # names, descriptions (--json for schemas)
+rustcraft-cli tools call read_file --input '{"path": "src/main.rs"}'
+rustcraft-cli tools call search_text --input '{"query": "TODO"}' --path .
+```
+
+`tools call` accepts `--allow-edits` with the same meaning as for the MCP
+server, and prints the tool's text output on stdout.
+
 ## Configuration
 
 `config.toml` (`AgentConfig`):
