@@ -15,6 +15,7 @@ rustcraft-cargo.workspace = true
 rustcraft-core.workspace = true
 rustcraft-editor.workspace = true
 rustcraft-git.workspace = true
+rustcraft-lsp.workspace = true
 rustcraft-project.workspace = true
 anyhow.workspace = true
 arboard = "3"

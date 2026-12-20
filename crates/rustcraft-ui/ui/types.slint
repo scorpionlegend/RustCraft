@@ -63,6 +63,13 @@ export struct CaretPos {
     column: int,
 }
 
+export struct CompletionItemData {
+    label: string,
+    detail: string,
+    insert: string,
+    kind: int,
+}
+
 // Semantic editing commands produced by the code view and handled in Rust.
 export enum EditorCommand {
     Insert,
@@ -93,6 +100,9 @@ export enum EditorCommand {
     SelectNextOccurrence,
     SelectAllOccurrences,
     CollapseCursors,
+    TriggerCompletion,
+    GoToDefinition,
+    FindReferences,
 }
 
 export struct CategoryInfo {

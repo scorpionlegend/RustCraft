@@ -85,11 +85,26 @@ export component CodeView inherits Rectangle {
                     root.editor-command(EditorCommand.Find, "", false);
                     return EventResult.accept;
                 }
+                if (event.text == " ") {
+                    root.editor-command(EditorCommand.TriggerCompletion, "", false);
+                    return EventResult.accept;
+                }
                 return EventResult.reject;
             }
 
             if (event.text == Key.Escape) {
                 root.editor-command(EditorCommand.Escape, "", false);
+                return EventResult.accept;
+            }
+
+            if (event.text == Key.F12) {
+                root.editor-command(
+                    event.modifiers.shift
+                        ? EditorCommand.FindReferences
+                        : EditorCommand.GoToDefinition,
+                    "",
+                    false
+                );
                 return EventResult.accept;
             }
 

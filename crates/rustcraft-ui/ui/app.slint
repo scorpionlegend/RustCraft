@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 export { Theme } from "theme.slint";
-import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, CaretPos, EditorCommand } from "types.slint";
+import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, CaretPos, CompletionItemData, EditorCommand } from "types.slint";
 import { MenuBar } from "widgets/menu_bar.slint";
 import { DropdownMenu } from "widgets/dropdown_menu.slint";
 import { IdeToolbar } from "widgets/toolbar.slint";
@@ -41,6 +41,11 @@ export component App inherits Window {
     in-out property <bool> find-visible: false;
     in-out property <bool> find-case-sensitive: false;
     in-out property <string> find-info: "";
+
+    // ---- Language server ----
+    in-out property <bool> completion-visible: false;
+    in-out property <[CompletionItemData]> completion-items;
+    in-out property <int> completion-selected: 0;
     in-out property <bool> has-document: false;
     in-out property <bool> document-modified: false;
     in-out property <string> output-text: "";
@@ -105,6 +110,9 @@ export component App inherits Window {
     callback find-replace-all-requested();
     callback find-close-requested();
     callback find-query-changed(string);
+    callback completion-accepted(int);
+    callback lsp-navigate(string, int, int);
+    callback lsp-ready(bool, string);
 
     // Recompute diagnostic underlines whenever the problems model changes.
     changed problems => { root.problems-changed(); }
@@ -217,6 +225,10 @@ export component App inherits Window {
                             find-visible <=> root.find-visible;
                             find-case-sensitive <=> root.find-case-sensitive;
                             find-info: root.find-info;
+                            completion-visible: root.completion-visible;
+                            completion-items: root.completion-items;
+                            completion-selected: root.completion-selected;
+                            completion-accepted(index) => { root.completion-accepted(index); }
                             find-next-requested => { root.find-next-requested(); }
                             find-prev-requested => { root.find-prev-requested(); }
                             find-replace-requested => { root.find-replace-requested(); }

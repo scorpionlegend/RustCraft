@@ -1,6 +1,6 @@
-import { LineEdit } from "std-widgets.slint";
+import { LineEdit, ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { CaretPos, CodeSpan, EditorCommand, EditorTab, SelectionRect, UnderlineRect } from "../types.slint";
+import { CaretPos, CodeSpan, CompletionItemData, EditorCommand, EditorTab, SelectionRect, UnderlineRect } from "../types.slint";
 import { IconButton, ToolButton } from "controls.slint";
 import { CodeView } from "code_view.slint";
 
@@ -27,12 +27,16 @@ export component EditorPanel inherits Rectangle {
     in-out property <bool> find-visible: false;
     in-out property <bool> find-case-sensitive: false;
     in property <string> find-info: "";
+    in property <bool> completion-visible: false;
+    in property <[CompletionItemData]> completion-items;
+    in property <int> completion-selected: 0;
 
     callback tab-selected(int);
     callback tab-closed(int);
     callback save-requested();
     callback editor-command(EditorCommand, string, bool);
     callback pointer-pressed(length, length, length, length, int);
+    callback completion-accepted(int);
     callback find-next-requested();
     callback find-prev-requested();
     callback find-replace-requested();
@@ -264,6 +268,54 @@ export component EditorPanel inherits Rectangle {
                     color: Theme.text-faint;
                     font-size: Theme.font-size-small;
                     horizontal-alignment: center;
+                }
+            }
+        }
+    }
+
+    // Completion popup (bottom-left overlay, keyboard driven from Rust).
+    if root.completion-visible : Rectangle {
+        x: 12px;
+        y: root.height - self.height - 12px;
+        width: 380px;
+        height: min(220px, root.completion-items.length * 22px + 4px);
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: 4px;
+
+        ListView {
+            for item[i] in root.completion-items : Rectangle {
+                height: 22px;
+                background: i == root.completion-selected
+                    ? Theme.selection
+                    : (item-touch.has-hover ? Theme.hover : transparent);
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 8px;
+
+                    Text {
+                        text: item.label;
+                        color: Theme.text;
+                        font-family: Theme.mono-font;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: item.detail;
+                        color: Theme.text-faint;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                item-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.completion-accepted(i); }
                 }
             }
         }

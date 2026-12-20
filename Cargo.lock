@@ -4109,6 +4109,7 @@ dependencies = [
  "rustcraft-core",
  "rustcraft-editor",
  "rustcraft-git",
+ "rustcraft-lsp",
  "rustcraft-project",
  "slint",
  "slint-build",

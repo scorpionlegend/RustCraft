@@ -6,9 +6,10 @@
 
 use std::{
     cell::RefCell,
+    collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel, Weak};
@@ -22,15 +23,16 @@ use rustcraft_core::{
 };
 use rustcraft_editor::{EditorSession, SearchOptions, TokenKind, highlight_rust};
 use rustcraft_git::GitRepo;
+use rustcraft_lsp::{LspClient, LspError};
 use rustcraft_project::{
     ARCHIVE_EXTENSION, CreateProjectRequest, EngineArch, ProjectCategory, RustProject,
     create_project, export_project, import_project, scan_file_tree, template_preview, toolchain,
 };
 
 use crate::{
-    App, CategoryInfo, CaretPos, ChatMessage, CodeSpan, DiagnosticItem, EditorCommand, EditorTab,
-    ExplorerEntry, GitBranchItem, GitCommitItem, GitFileItem, MenuItemData, SelectionRect, Theme,
-    UnderlineRect,
+    App, CategoryInfo, CaretPos, ChatMessage, CodeSpan, CompletionItemData, DiagnosticItem,
+    EditorCommand, EditorTab, ExplorerEntry, GitBranchItem, GitCommitItem, GitFileItem,
+    MenuItemData, SelectionRect, Theme, UnderlineRect,
     documents::{Document, DocumentSet, display_path},
     tree_view::{TreeViewState, visible_entries},
 };
@@ -73,6 +75,7 @@ impl AppController {
             theme: RefCell::new(theme),
             syntax: RefCell::new(syntax),
             theme_path,
+            lsp: Arc::new(Mutex::new(None)),
         });
         inner.initialize();
         wire(&inner);
@@ -98,6 +101,8 @@ struct Inner {
     theme: RefCell<ThemeConfig>,
     syntax: RefCell<SyntaxPalette>,
     theme_path: PathBuf,
+    /// Shared with async LSP tasks: the running language server, if any.
+    lsp: Arc<Mutex<Option<LspClient>>>,
 }
 
 fn wire(inner: &Rc<Inner>) {
@@ -147,6 +152,17 @@ fn wire(inner: &Rc<Inner>) {
 
     let this = inner.clone();
     ui.on_find_query_changed(move |_text| this.update_find_info());
+
+    let this = inner.clone();
+    ui.on_completion_accepted(move |index| this.accept_completion(index));
+
+    let this = inner.clone();
+    ui.on_lsp_navigate(move |file, line, column| {
+        this.open_problem(file.as_str(), line, column)
+    });
+
+    let this = inner.clone();
+    ui.on_lsp_ready(move |ok, message| this.on_lsp_ready(ok, message.as_str()));
 
     let this = inner.clone();
     ui.on_save_requested(move || this.save_active());
@@ -450,6 +466,7 @@ impl Inner {
         self.refresh_tree();
         self.refresh_documents();
         self.refresh_git();
+        self.start_lsp(root.clone());
 
         self.update_ui(|ui| {
             ui.set_project_name(name.into());
@@ -746,6 +763,7 @@ impl Inner {
             Ok(document) => {
                 self.documents.borrow_mut().open(document);
                 self.refresh_documents();
+                self.sync_active_document_opened();
             }
             Err(err) => self.set_status(&format!("Cannot open {}: {err}", resolved.display())),
         }
@@ -822,12 +840,68 @@ impl Inner {
         if index < 0 {
             return;
         }
+        let path = self
+            .documents
+            .borrow()
+            .documents()
+            .get(index as usize)
+            .map(|document| document.path.clone());
         self.documents.borrow_mut().close(index as usize);
+        if let (Some(path), Some(client)) =
+            (path, self.lsp.lock().ok().and_then(|slot| slot.clone()))
+        {
+            let _ = client.close_document(&path);
+        }
         self.refresh_documents();
     }
 
     fn handle_editor_command(&self, command: EditorCommand, text: &str, extend: bool) {
+        // The completion popup captures navigation keys while it is open.
+        let completion_visible = self
+            .ui
+            .upgrade()
+            .map(|ui| ui.get_completion_visible())
+            .unwrap_or(false);
+        if completion_visible {
+            match command {
+                EditorCommand::MoveUp => {
+                    self.move_completion(-1);
+                    return;
+                }
+                EditorCommand::MoveDown => {
+                    self.move_completion(1);
+                    return;
+                }
+                EditorCommand::InsertNewline => {
+                    let index = self
+                        .ui
+                        .upgrade()
+                        .map(|ui| ui.get_completion_selected())
+                        .unwrap_or(0);
+                    self.accept_completion(index);
+                    return;
+                }
+                EditorCommand::Escape => {
+                    self.update_ui(|ui| ui.set_completion_visible(false));
+                    return;
+                }
+                _ => {}
+            }
+        }
+
         match command {
+            EditorCommand::TriggerCompletion => {
+                self.request_completion();
+                return;
+            }
+            EditorCommand::GoToDefinition => {
+                self.request_definition();
+                return;
+            }
+            EditorCommand::FindReferences => {
+                self.request_references();
+                return;
+            }
             EditorCommand::Find => {
                 self.open_find();
                 return;
@@ -913,6 +987,7 @@ impl Inner {
         self.refresh_code_view();
         if is_edit {
             self.refresh_tab_strip();
+            self.sync_active_document_changed();
         }
     }
 
@@ -992,6 +1067,225 @@ impl Inner {
         }
         self.refresh_code_view();
         self.refresh_tab_strip();
+        self.sync_active_document_changed();
+    }
+
+    /// Start (or restart) rust-analyzer for the given project root.
+    fn start_lsp(&self, root: PathBuf) {
+        if let Ok(mut slot) = self.lsp.lock() {
+            *slot = None;
+        }
+        let slot = self.lsp.clone();
+        let ui_weak = self.ui.clone();
+        let root_for_task = root.clone();
+        self.runtime.spawn(async move {
+            let outcome = async {
+                let client = LspClient::start("rust-analyzer", &[], &root_for_task).await?;
+                let init = client.initialize(&root_for_task).await?;
+                spawn_diagnostics_forwarder(
+                    client.clone(),
+                    ui_weak.clone(),
+                    root_for_task.clone(),
+                );
+                *slot.lock().map_err(|_| LspError::Disconnected)? = Some(client);
+                Ok::<String, LspError>(init.server_name)
+            }
+            .await;
+
+            let (ok, message) = match outcome {
+                Ok(server) => (true, format!("{server} ready")),
+                Err(err) => (false, format!("rust-analyzer unavailable: {err}")),
+            };
+            let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                ui.invoke_lsp_ready(ok, message.into());
+            });
+        });
+    }
+
+    fn on_lsp_ready(&self, ok: bool, message: &str) {
+        self.set_status(message);
+        if ok {
+            self.sync_all_documents();
+        }
+    }
+
+    fn lsp_client(&self) -> Option<LspClient> {
+        self.lsp.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    fn sync_all_documents(&self) {
+        let Some(client) = self.lsp_client() else { return };
+        let documents = self.documents.borrow();
+        for document in documents.documents() {
+            let _ = client.open_document(&document.path, &document.text());
+        }
+    }
+
+    fn sync_active_document_opened(&self) {
+        let Some(client) = self.lsp_client() else { return };
+        if let Some(document) = self.documents.borrow().active() {
+            let _ = client.open_document(&document.path, &document.text());
+        }
+    }
+
+    fn sync_active_document_changed(&self) {
+        let Some(client) = self.lsp_client() else { return };
+        if let Some(document) = self.documents.borrow().active() {
+            let _ = client.change_document(&document.path, &document.text());
+        }
+    }
+
+    fn sync_active_document_saved(&self) {
+        let Some(client) = self.lsp_client() else { return };
+        if let Some(document) = self.documents.borrow().active() {
+            let _ = client.save_document(&document.path);
+        }
+    }
+
+    /// Client, active path and caret position for an LSP request.
+    fn lsp_context(&self) -> Option<(LspClient, PathBuf, usize, usize)> {
+        let client = self.lsp_client()?;
+        let documents = self.documents.borrow();
+        let document = documents.active()?;
+        let path = document.path.clone();
+        let (line, column) = document.session.caret_line_col();
+        Some((client, path, line, column))
+    }
+
+    fn request_completion(&self) {
+        let Some((client, path, line, column)) = self.lsp_context() else {
+            self.set_status("rust-analyzer is not running");
+            return;
+        };
+        let ui_weak = self.ui.clone();
+        self.runtime.spawn(async move {
+            match client.completion(&path, line, column).await {
+                Ok(items) => {
+                    let data: Vec<CompletionItemData> = items
+                        .into_iter()
+                        .map(|item| {
+                            let insert = item.insertion().unwrap_or_default().to_string();
+                            CompletionItemData {
+                                label: item.label.into(),
+                                detail: item.detail.unwrap_or_default().into(),
+                                insert: insert.into(),
+                                kind: item.kind.unwrap_or(0),
+                            }
+                        })
+                        .collect();
+                    let has_items = !data.is_empty();
+                    let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                        ui.set_completion_items(ModelRc::new(VecModel::from(data)));
+                        ui.set_completion_selected(0);
+                        ui.set_completion_visible(has_items);
+                    });
+                }
+                Err(err) => {
+                    let message = format!("Completion failed: {err}");
+                    let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                        ui.set_status_message(message.into());
+                    });
+                }
+            }
+        });
+    }
+
+    fn move_completion(&self, delta: i32) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let count = ui.get_completion_items().row_count() as i32;
+        if count == 0 {
+            return;
+        }
+        let next = (ui.get_completion_selected() + delta).clamp(0, count - 1);
+        ui.set_completion_selected(next);
+    }
+
+    fn accept_completion(&self, index: i32) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let insert = ui
+            .get_completion_items()
+            .row_data(index.max(0) as usize)
+            .map(|item| item.insert.to_string());
+        ui.set_completion_visible(false);
+        if let Some(text) = insert {
+            self.apply_session(|session| session.insert_text(&text));
+        }
+    }
+
+    fn request_definition(&self) {
+        let Some((client, path, line, column)) = self.lsp_context() else {
+            self.set_status("rust-analyzer is not running");
+            return;
+        };
+        let ui_weak = self.ui.clone();
+        self.runtime.spawn(async move {
+            match client.definition(&path, line, column).await {
+                Ok(locations) if !locations.is_empty() => {
+                    let location = locations[0].clone();
+                    if let Some(target) = rustcraft_lsp::uri_to_path(&location.uri) {
+                        let file = target.to_string_lossy().into_owned();
+                        let line = location.range.start.line as i32 + 1;
+                        let column = location.range.start.character as i32 + 1;
+                        let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                            ui.invoke_lsp_navigate(file.into(), line, column);
+                        });
+                    }
+                }
+                Ok(_) => {
+                    let _ = ui_weak.upgrade_in_event_loop(|ui| {
+                        ui.set_status_message("No definition found".into());
+                    });
+                }
+                Err(err) => {
+                    let message = format!("Go to definition failed: {err}");
+                    let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                        ui.set_status_message(message.into());
+                    });
+                }
+            }
+        });
+    }
+
+    fn request_references(&self) {
+        let Some((client, path, line, column)) = self.lsp_context() else {
+            self.set_status("rust-analyzer is not running");
+            return;
+        };
+        let ui_weak = self.ui.clone();
+        let root = self.project.borrow().as_ref().map(|p| p.root().to_path_buf());
+        self.runtime.spawn(async move {
+            match client.references(&path, line, column).await {
+                Ok(locations) => {
+                    let mut text = format!("{} reference(s)\n", locations.len());
+                    for location in locations {
+                        let file = rustcraft_lsp::uri_to_path(&location.uri)
+                            .map(|target| {
+                                root.as_deref()
+                                    .and_then(|root| target.strip_prefix(root).ok())
+                                    .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+                                    .unwrap_or_else(|| target.to_string_lossy().into_owned())
+                            })
+                            .unwrap_or_else(|| location.uri.clone());
+                        text.push_str(&format!(
+                            "{file}:{}:{}\n",
+                            location.range.start.line + 1,
+                            location.range.start.character + 1
+                        ));
+                    }
+                    let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                        ui.set_output_text(text.into());
+                        ui.set_bottom_visible(true);
+                        ui.set_bottom_tab(0);
+                    });
+                }
+                Err(err) => {
+                    let message = format!("Find references failed: {err}");
+                    let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                        ui.set_status_message(message.into());
+                    });
+                }
+            }
+        });
     }
 
     fn open_find(&self) {
@@ -1256,6 +1550,7 @@ impl Inner {
             Ok(Some(path)) => {
                 self.refresh_tab_strip();
                 self.refresh_git();
+                self.sync_active_document_saved();
                 self.set_status(&format!("Saved {}", path.display()));
             }
             Ok(None) => self.set_status("No file open"),
@@ -1545,6 +1840,10 @@ impl Inner {
                 separator(),
                 item("Find…", "Ctrl+F", "find", true),
                 item("Replace…", "Ctrl+H", "replace", true),
+                separator(),
+                item("Completion", "Ctrl+Space", "completion", has_document),
+                item("Go to Definition", "F12", "go-to-definition", has_document),
+                item("Find References", "Shift+F12", "find-references", has_document),
             ],
             2 => vec![
                 item("Toggle Explorer", "", "toggle-explorer", true),
@@ -1591,6 +1890,9 @@ impl Inner {
             "redo" => self.redo_document(),
             "reload" => self.reload_document(),
             "find" | "replace" => self.open_find(),
+            "completion" => self.request_completion(),
+            "go-to-definition" => self.request_definition(),
+            "find-references" => self.request_references(),
             "clear-recents" => {
                 self.recents.borrow_mut().clear();
                 if let Some(path) = &self.recents_path {
@@ -1916,4 +2218,50 @@ fn set_clipboard(text: &str) {
 fn get_clipboard() -> Option<String> {
     let mut clipboard = arboard::Clipboard::new().ok()?;
     clipboard.get_text().ok()
+}
+
+/// Forward LSP diagnostics to the Problems panel, aggregated per file.
+fn spawn_diagnostics_forwarder(client: LspClient, ui_weak: Weak<App>, root: PathBuf) {
+    let mut receiver = client.diagnostics_receiver();
+    tokio::spawn(async move {
+        let mut by_file: HashMap<String, Vec<DiagnosticItem>> = HashMap::new();
+        while let Ok(published) = receiver.recv().await {
+            let Some(path) = rustcraft_lsp::uri_to_path(&published.uri) else {
+                continue;
+            };
+            let relative = path
+                .strip_prefix(&root)
+                .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| path.to_string_lossy().into_owned());
+            let items: Vec<DiagnosticItem> = published
+                .diagnostics
+                .iter()
+                .map(|diagnostic| DiagnosticItem {
+                    file: relative.clone().into(),
+                    line: diagnostic.range.start.line as i32 + 1,
+                    column: diagnostic.range.start.character as i32 + 1,
+                    severity: match diagnostic.severity {
+                        Some(1) => 0,
+                        Some(2) => 1,
+                        _ => 2,
+                    },
+                    message: diagnostic
+                        .message
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .into(),
+                })
+                .collect();
+            if items.is_empty() {
+                by_file.remove(&relative);
+            } else {
+                by_file.insert(relative, items);
+            }
+            let all: Vec<DiagnosticItem> = by_file.values().flatten().cloned().collect();
+            let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                ui.set_problems(ModelRc::new(VecModel::from(all)));
+            });
+        }
+    });
 }
