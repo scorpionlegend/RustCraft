@@ -366,6 +366,9 @@ fn wire(inner: &Rc<Inner>, mut chat_receiver: mpsc::UnboundedReceiver<ChatEvent>
     ui.on_chat_mcp_toggle_requested(move || this.toggle_mcp_server());
 
     let this = inner.clone();
+    ui.on_chat_workspace_toggle_requested(move || this.toggle_workspace());
+
+    let this = inner.clone();
     ui.on_wizard_create_requested(move |name, parent, category, engine_arch| {
         this.create_project_from_wizard(name.as_str(), parent.as_str(), category, engine_arch)
     });
@@ -2413,6 +2416,7 @@ impl Inner {
             ],
             5 => vec![
                 item("New Chat", "", "new-chat", false),
+                item("AI Workspace", "", "ai-workspace", true),
                 item("Manage Providers…", "", "manage-providers", false),
             ],
             _ => vec![
@@ -2470,6 +2474,7 @@ impl Inner {
             "stop" => self.stop_cargo(),
             "new-project" => self.open_wizard(),
             "new-chat" => self.new_chat(),
+            "ai-workspace" => self.toggle_workspace(),
             "manage-providers" => self.update_ui(|ui| ui.set_chat_tab(2)),
             "git" => {
                 self.update_ui(|ui| {
@@ -2519,6 +2524,11 @@ impl Inner {
             .borrow()
             .as_ref()
             .map(|project| project.root().to_path_buf())
+    }
+
+    /// Toggle the dedicated AI workspace (assistant fills the window).
+    fn toggle_workspace(&self) {
+        self.update_ui(|ui| ui.set_ai_workspace(!ui.get_ai_workspace()));
     }
 
     /// Start or stop the MCP endpoint external agents connect to.
@@ -2677,6 +2687,13 @@ impl Inner {
         let mcp_running = self.mcp_task.borrow().is_some();
         let mcp_endpoint = self.mcp_endpoint.borrow().clone().unwrap_or_default();
         let mcp_token = self.mcp_token.borrow().clone();
+        let session_files: Vec<slint::SharedString> = self
+            .agent_changes
+            .borrow()
+            .iter()
+            .cloned()
+            .map(Into::into)
+            .collect();
 
         self.update_ui(move |ui| {
             ui.set_chat(ModelRc::new(VecModel::from(entries)));
@@ -2696,6 +2713,7 @@ impl Inner {
             ui.set_chat_mcp_running(mcp_running);
             ui.set_chat_mcp_endpoint(mcp_endpoint.into());
             ui.set_chat_mcp_token(mcp_token.into());
+            ui.set_chat_session_files(ModelRc::new(VecModel::from(session_files)));
             let diff: Vec<UiDiffLine> = permission_diff
                 .iter()
                 .map(|line| UiDiffLine {

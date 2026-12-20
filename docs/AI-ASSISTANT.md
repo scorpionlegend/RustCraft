@@ -135,6 +135,15 @@ rustcraft-cli tools call search_text --input '{"query": "TODO"}' --path .
 `tools call` accepts `--allow-edits` with the same meaning as for the MCP
 server, and prints the tool's text output on stdout.
 
+## Workspace mode
+
+The AI menu's **AI Workspace** entry (or the panel header button) expands the
+assistant to the whole window - the explorer and editor are hidden, not
+closed, so switching back restores every open document and the conversation
+state. The panel gains a **Session** tab with the task progress (busy state),
+the files the agent changed this session, and the latest Cargo build/test
+summary.
+
 ## Configuration
 
 `config.toml` (`AgentConfig`):

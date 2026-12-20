@@ -36,6 +36,13 @@ export component AiPanel inherits Rectangle {
     in property <[string]> activity;
     in property <bool> busy: false;
 
+    // Dedicated workspace mode and the session overview it exposes.
+    in property <bool> workspace-mode: false;
+    in property <[string]> session-files;
+    in property <bool> cargo-running: false;
+    in property <string> test-summary: "";
+    in property <bool> test-success: true;
+
     // Pending permission request (OpenCode, native tools or file edits).
     in property <bool> permission-visible: false;
     in property <string> permission-title: "";
@@ -56,6 +63,7 @@ export component AiPanel inherits Rectangle {
     callback mcp-toggle-requested();
     callback stop-requested();
     callback tab-changed(int);
+    callback workspace-toggle-requested();
 
     background: Theme.panel;
 
@@ -80,6 +88,11 @@ export component AiPanel inherits Rectangle {
                 }
 
                 Rectangle { }
+
+                ToolButton {
+                    label: root.workspace-mode ? "Exit Workspace" : "Workspace";
+                    clicked => { root.workspace-toggle-requested(); }
+                }
 
                 Rectangle {
                     width: 8px;
@@ -165,6 +178,26 @@ export component AiPanel inherits Rectangle {
                     TouchArea {
                         mouse-cursor: pointer;
                         clicked => { root.tab-index = 2; root.tab-changed(2); }
+                    }
+                }
+
+                // Session
+                Rectangle {
+                    width: session-label.preferred-width + 16px;
+                    background: root.tab-index == 3 ? Theme.hover : transparent;
+                    border-radius: 4px;
+
+                    session-label := Text {
+                        text: "Session";
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        font-size: Theme.font-size-small;
+                        color: root.tab-index == 3 ? Theme.text : Theme.text-muted;
+                    }
+
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.tab-index = 3; root.tab-changed(3); }
                     }
                 }
 
@@ -453,6 +486,81 @@ export component AiPanel inherits Rectangle {
                         wrap: word-wrap;
                     }
                 }
+            }
+        }
+
+        // ---- Session tab (workspace overview) --------------------------
+        if root.tab-index == 3 : Rectangle {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+
+                Text {
+                    text: "Task";
+                    color: Theme.text;
+                    font-size: Theme.font-size-small;
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: root.busy ? "The agent is working…" : "Idle - no task running.";
+                    color: root.busy ? Theme.warning : Theme.text-muted;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                HSeparator { }
+
+                Text {
+                    text: "Files changed by the agent";
+                    color: Theme.text;
+                    font-size: Theme.font-size-small;
+                    font-weight: 600;
+                }
+
+                if root.session-files.length == 0 : Text {
+                    text: "No agent changes yet.";
+                    color: Theme.text-faint;
+                    font-size: 11px;
+                }
+
+                if root.session-files.length > 0 : ListView {
+                    vertical-stretch: 1;
+
+                    for file in root.session-files : Text {
+                        text: file;
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                        font-family: Theme.mono-font;
+                        overflow: elide;
+                    }
+                }
+
+                HSeparator { }
+
+                Text {
+                    text: "Build & tests";
+                    color: Theme.text;
+                    font-size: Theme.font-size-small;
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: root.cargo-running
+                        ? "Cargo is running…"
+                        : (root.test-summary == "" ? "No test run yet." : root.test-summary);
+                    color: root.cargo-running
+                        ? Theme.warning
+                        : (root.test-summary == ""
+                            ? Theme.text-faint
+                            : (root.test-success ? Theme.success : Theme.error));
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                Rectangle { }
             }
         }
 

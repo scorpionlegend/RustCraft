@@ -85,6 +85,9 @@ export component App inherits Window {
     in-out property <bool> chat-mcp-running: false;
     in-out property <string> chat-mcp-endpoint: "";
     in-out property <string> chat-mcp-token: "";
+    in-out property <[string]> chat-session-files;
+    // Dedicated AI workspace: the assistant fills the window.
+    in-out property <bool> ai-workspace: false;
     in-out property <int> chat-tab: 0;
     in-out property <int> open-menu: -1;
     in-out property <[MenuItemData]> menu-items;
@@ -181,6 +184,7 @@ export component App inherits Window {
     callback opencode-url-edited(string);
     callback chat-api-key-saved(string);
     callback chat-mcp-toggle-requested();
+    callback chat-workspace-toggle-requested();
     callback open-project-requested();
     callback refresh-requested();
     callback bottom-tab-selected(int);
@@ -241,7 +245,7 @@ export component App inherits Window {
             HorizontalLayout {
                 spacing: 0;
 
-                if root.explorer-visible : ExplorerPanel {
+                if !root.ai-workspace && root.explorer-visible : ExplorerPanel {
                     width: root.explorer-width;
                     project-name: root.project-name;
                     project-path: root.project-path;
@@ -251,12 +255,12 @@ export component App inherits Window {
                     refresh-requested => { root.refresh-requested(); }
                 }
 
-                if root.explorer-visible : VSplitHandle {
+                if !root.ai-workspace && root.explorer-visible : VSplitHandle {
                     target-width <=> root.explorer-width;
                     panel-before: true;
                 }
 
-                Rectangle {
+                if !root.ai-workspace : Rectangle {
                     horizontal-stretch: 1;
 
                     VerticalLayout {
@@ -362,13 +366,18 @@ export component App inherits Window {
                     }
                 }
 
-                if root.ai-visible : VSplitHandle {
+                if !root.ai-workspace && root.ai-visible : VSplitHandle {
                     target-width <=> root.ai-width;
                     panel-before: false;
                 }
 
                 if root.ai-visible : AiPanel {
-                    width: root.ai-width;
+                    width: root.ai-workspace ? parent.width : root.ai-width;
+                    workspace-mode: root.ai-workspace;
+                    session-files: root.chat-session-files;
+                    cargo-running: root.cargo-running;
+                    test-summary: root.test-summary;
+                    test-success: root.test-success;
                     agent-ready: root.agent-ready;
                     agent-status: root.agent-status;
                     messages: root.chat;
@@ -402,6 +411,7 @@ export component App inherits Window {
                     mcp-toggle-requested => { root.chat-mcp-toggle-requested(); }
                     stop-requested => { root.chat-stop-requested(); }
                     tab-changed(index) => { root.chat-tab = index; }
+                    workspace-toggle-requested => { root.chat-workspace-toggle-requested(); }
                 }
             }
         }

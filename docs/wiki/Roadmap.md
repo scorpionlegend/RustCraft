@@ -69,12 +69,12 @@ Legend: ✅ done · 🟨 in progress · ☐ planned
 | ✅ | CLI bridge | `rustcraft-cli tools list/call` drives the same registry from the shell for agents without MCP |
 | ✅ | Connection manager | in-IDE MCP endpoint with start/stop and token in the assistant settings, alongside the OpenCode connection |
 
-## Phase 8 - AI Agent Workspace (planned)
+## Phase 8 - AI Agent Workspace (complete)
 
 | Status | Area | Details |
 | --- | --- | --- |
-| ☐ | Workspace mode | conversation, model selector, task progress, tool activity, file-modification summaries, build/test results, permission requests |
-| ☐ | Seamless switching | with the traditional IDE, without losing state |
+| ✅ | Workspace mode | dedicated AI view filling the window: conversation, model selector, task progress, tool activity, file-modification summaries, build/test results, permission requests |
+| ✅ | Seamless switching | toggled from the AI menu or the panel header; editor documents and chat state survive the switch |
 
 ## Phase 9 - Debugging and advanced tooling (planned)
 
