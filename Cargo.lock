@@ -3959,6 +3959,7 @@ dependencies = [
  "rustcraft-project",
  "slint",
  "slint-build",
+ "tempfile",
  "tokio",
 ]
 

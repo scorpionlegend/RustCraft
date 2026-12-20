@@ -11,7 +11,7 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 🟡 `rustcraft-ui`: Slint dark IDE shell (explorer, tabs, editor, build output, problems, status bar)  
 ✅ `rustcraft-cli`: headless project and Cargo commands for humans and agents  
 
-- [ ] Phase tests + `cargo check`/`cargo test` clean
+✅ Phase tests + `cargo check`/`cargo test` clean  
 
 ## Phase 2 - Project wizard UI and Git (planned)
 
