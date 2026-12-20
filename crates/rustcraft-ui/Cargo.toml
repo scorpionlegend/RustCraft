@@ -1,0 +1,23 @@
+[package]
+name = "rustcraft-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "RustCraft desktop IDE built with Slint"
+
+[[bin]]
+name = "rustcraft"
+path = "src/main.rs"
+
+[dependencies]
+rustcraft-cargo.workspace = true
+rustcraft-core.workspace = true
+rustcraft-project.workspace = true
+anyhow.workspace = true
+rfd = "0.18"
+slint = "1.19"
+tokio.workspace = true
+
+[build-dependencies]
+slint-build = "1.19"

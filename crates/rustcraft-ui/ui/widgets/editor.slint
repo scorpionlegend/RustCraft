@@ -1,0 +1,167 @@
+import { TextEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { EditorTab } from "../types.slint";
+import { IconButton } from "controls.slint";
+
+// Tabbed code editor. Tabs are a model; the active document text is mirrored
+// into the TextEdit and edits are reported to Rust.
+export component EditorPanel inherits Rectangle {
+    in property <[EditorTab]> tabs;
+    in-out property <int> active-tab: 0;
+    in property <[string]> texts;
+    in property <string> active-path: "";
+    in property <string> file-path: "";
+    in property <bool> has-document: false;
+    in property <bool> modified: false;
+
+    callback tab-selected(int);
+    callback tab-closed(int);
+    callback text-edited(int, string);
+    callback save-requested();
+
+    background: Theme.bg;
+
+    VerticalLayout {
+        spacing: 0;
+
+        // Tab strip
+        tab-strip := Rectangle {
+            height: Theme.tab-height;
+            background: Theme.panel-alt;
+
+            HorizontalLayout {
+                spacing: 0;
+
+                for tab[i] in tabs : Rectangle {
+                    width: 170px;
+                    background: i == root.active-tab ? Theme.bg : transparent;
+
+                    if i == root.active-tab : Rectangle {
+                        y: 30px;
+                        height: 2px;
+                        background: Theme.accent;
+                    }
+
+                    tab-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.tab-selected(i); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 4px;
+                        spacing: 4px;
+
+                        Text {
+                            text: tab.title;
+                            color: i == root.active-tab ? Theme.text : Theme.text-muted;
+                            font-size: Theme.font-size-small;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        if tab.modified : Text {
+                            text: "●";
+                            color: Theme.accent;
+                            font-size: 9px;
+                            vertical-alignment: center;
+                        }
+
+                        Rectangle { }
+
+                        IconButton {
+                            glyph: "✕";
+                            clicked => { root.tab-closed(i); }
+                        }
+                    }
+                }
+
+                Rectangle { }
+            }
+
+            Rectangle {
+                y: tab-strip.height - 1px;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+
+        // Breadcrumb / file info
+        Rectangle {
+            height: 26px;
+            background: Theme.bg;
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 8px;
+
+                if root.has-document : Text {
+                    text: root.file-path;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Rectangle { }
+
+                if root.modified : Text {
+                    text: "Unsaved changes";
+                    color: Theme.accent;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+
+                if root.has-document : IconButton {
+                    glyph: "💾";
+                    clicked => { root.save-requested(); }
+                }
+            }
+        }
+
+        // Editing surface: a fresh TextEdit instance exists for the active
+        // document, keyed by path so tab switches never reuse stale state.
+        Rectangle {
+            vertical-stretch: 1;
+
+            for tab[i] in root.tabs : Rectangle {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+
+                if tab.path == root.active-path : TextEdit {
+                    width: 100%;
+                    height: 100%;
+                    text: root.texts[i];
+                    font-family: Theme.mono-font;
+                    font-size: 13px;
+                    edited(text) => { root.text-edited(i, text); }
+                }
+            }
+        }
+
+        // Empty state
+        if root.tabs.length == 0 : Rectangle {
+            VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+
+                Text {
+                    text: "RustCraft";
+                    color: Theme.text-faint;
+                    font-size: 26px;
+                    horizontal-alignment: center;
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: "Open a file from the explorer to start editing";
+                    color: Theme.text-faint;
+                    font-size: Theme.font-size-small;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,74 @@
+import { Theme } from "../theme.slint";
+import { ToolButton } from "controls.slint";
+
+// Run/debug and file controls.
+export component IdeToolbar inherits Rectangle {
+    in property <bool> cargo-running: false;
+    in property <bool> has-document: false;
+
+    callback build-clicked();
+    callback check-clicked();
+    callback test-clicked();
+    callback run-clicked();
+    callback stop-clicked();
+    callback save-clicked();
+    callback format-clicked();
+
+    height: Theme.toolbar-height;
+    background: Theme.panel-alt;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 4px;
+
+        ToolButton {
+            label: "Build";
+            accent: true;
+            enabled: !root.cargo-running;
+            clicked => { root.build-clicked(); }
+        }
+        ToolButton {
+            label: "Check";
+            enabled: !root.cargo-running;
+            clicked => { root.check-clicked(); }
+        }
+        ToolButton {
+            label: "Test";
+            enabled: !root.cargo-running;
+            clicked => { root.test-clicked(); }
+        }
+        ToolButton {
+            label: "Run";
+            enabled: !root.cargo-running;
+            clicked => { root.run-clicked(); }
+        }
+        ToolButton {
+            label: "Stop";
+            enabled: root.cargo-running;
+            clicked => { root.stop-clicked(); }
+        }
+
+        Rectangle {
+            width: 1px;
+            background: Theme.border;
+        }
+
+        ToolButton {
+            label: "Save";
+            enabled: root.has-document;
+            clicked => { root.save-clicked(); }
+        }
+        ToolButton {
+            label: "Format";
+            enabled: !root.cargo-running;
+            clicked => { root.format-clicked(); }
+        }
+    }
+
+    Rectangle {
+        y: root.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+}

@@ -1,0 +1,58 @@
+import { Theme } from "../theme.slint";
+import { MenuItemData } from "../types.slint";
+
+// Overlay dropdown rendered below the menu bar.
+export component DropdownMenu inherits Rectangle {
+    in property <[MenuItemData]> items;
+    callback activated(string);
+
+    width: 260px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: 4px;
+
+    VerticalLayout {
+        padding: 4px;
+
+        for item[i] in items : Rectangle {
+            height: item.label == "-" ? 9px : 27px;
+            background: item.label != "-" && touch.has-hover && item.enabled
+                ? Theme.hover
+                : transparent;
+
+            if item.label == "-" : Rectangle {
+                y: 4px;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+
+                Text {
+                    text: item.label == "-" ? "" : item.label;
+                    color: item.enabled ? Theme.text : Theme.text-faint;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { }
+
+                Text {
+                    text: item.shortcut;
+                    color: Theme.text-faint;
+                    font-size: Theme.font-size-small;
+                    vertical-alignment: center;
+                }
+            }
+
+            touch := TouchArea {
+                enabled: item.enabled && item.label != "-";
+                mouse-cursor: pointer;
+                clicked => { root.activated(item.action); }
+            }
+        }
+    }
+}

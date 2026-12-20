@@ -1,0 +1,286 @@
+//! RustCraft headless CLI.
+//!
+//! Gives humans and external coding agents access to the same project and
+//! Cargo services the IDE uses, without requiring the GUI or MCP.
+
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use rustcraft_cargo::{
+    CargoEvent, CargoRequest, CargoRunner, CargoSubcommand, OutputStream,
+};
+use rustcraft_project::{
+    CreateProjectRequest, EngineArch, ProjectCategory, RustProject, create_project,
+    scan_file_tree, toolchain,
+};
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "rustcraft-cli",
+    version,
+    about = "RustCraft headless CLI: project tools and Cargo commands for humans and coding agents"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// Show information about a Rust project.
+    Info {
+        /// Project directory (defaults to the current directory).
+        path: Option<PathBuf>,
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List project files, skipping build output and VCS directories.
+    Tree {
+        /// Project directory (defaults to the current directory).
+        path: Option<PathBuf>,
+        /// Maximum number of entries.
+        #[arg(long, default_value_t = 500)]
+        max: usize,
+    },
+    /// Create a new project from a RustCraft template.
+    New {
+        /// Project name (also the folder name).
+        name: String,
+        /// Template category.
+        #[arg(long, value_enum, default_value_t = CategoryArg::Cli)]
+        category: CategoryArg,
+        /// Directory that will contain the project folder.
+        #[arg(long)]
+        parent: Option<PathBuf>,
+        /// Engine architecture (only for --category engine).
+        #[arg(long, value_enum, default_value_t = EngineArg::Library)]
+        engine_arch: EngineArg,
+    },
+    /// Run `cargo build`.
+    Build(CargoArgs),
+    /// Run `cargo check`.
+    Check(CargoArgs),
+    /// Run `cargo test`.
+    Test(CargoArgs),
+    /// Run `cargo run`.
+    Run(CargoArgs),
+    /// Run `cargo clippy`.
+    Clippy(CargoArgs),
+    /// Run `cargo fmt`.
+    Fmt(CargoArgs),
+}
+
+#[derive(Args, Debug)]
+struct CargoArgs {
+    /// Project directory (defaults to the current directory).
+    path: Option<PathBuf>,
+    /// Restrict to one workspace package.
+    #[arg(long)]
+    package: Option<String>,
+    /// Extra arguments forwarded to the Cargo subcommand.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    extra: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum CategoryArg {
+    Cli,
+    Desktop,
+    Library,
+    Engine,
+    OsKernel,
+    WebService,
+    Embedded,
+    Game,
+    Workspace,
+}
+
+impl CategoryArg {
+    fn to_category(self) -> ProjectCategory {
+        match self {
+            CategoryArg::Cli => ProjectCategory::Cli,
+            CategoryArg::Desktop => ProjectCategory::Desktop,
+            CategoryArg::Library => ProjectCategory::Library,
+            CategoryArg::Engine => ProjectCategory::Engine,
+            CategoryArg::OsKernel => ProjectCategory::OsKernel,
+            CategoryArg::WebService => ProjectCategory::WebService,
+            CategoryArg::Embedded => ProjectCategory::Embedded,
+            CategoryArg::Game => ProjectCategory::Game,
+            CategoryArg::Workspace => ProjectCategory::Workspace,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum EngineArg {
+    Library,
+    Binary,
+    Workspace,
+}
+
+impl EngineArg {
+    fn to_arch(self) -> EngineArch {
+        match self {
+            EngineArg::Library => EngineArch::Library,
+            EngineArg::Binary => EngineArch::Binary,
+            EngineArg::Workspace => EngineArch::Workspace,
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match cli.command {
+        Command::Info { path, json } => cmd_info(&dir_or_cwd(path), json),
+        Command::Tree { path, max } => cmd_tree(&dir_or_cwd(path), max),
+        Command::New {
+            name,
+            category,
+            parent,
+            engine_arch,
+        } => cmd_new(
+            &dir_or_cwd(parent),
+            &name,
+            category.to_category(),
+            engine_arch.to_arch(),
+        ),
+        Command::Build(args) => run_cargo(CargoSubcommand::Build, args),
+        Command::Check(args) => run_cargo(CargoSubcommand::Check, args),
+        Command::Test(args) => run_cargo(CargoSubcommand::Test, args),
+        Command::Run(args) => run_cargo(CargoSubcommand::Run, args),
+        Command::Clippy(args) => run_cargo(CargoSubcommand::Clippy, args),
+        Command::Fmt(args) => run_cargo(CargoSubcommand::Fmt, args),
+    }
+}
+
+fn dir_or_cwd(path: Option<PathBuf>) -> PathBuf {
+    path.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
+fn cmd_info(dir: &Path, json: bool) -> ExitCode {
+    let project = match RustProject::open(dir) {
+        Ok(project) => project,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let tools = toolchain::detect(Some(dir));
+
+    if json {
+        let payload = serde_json::json!({
+            "root": project.root(),
+            "name": project.display_name(),
+            "kind": project.kind.label(),
+            "edition": project.manifest.edition,
+            "version": project.manifest.version,
+            "workspace_members": project.manifest.members,
+            "toolchain": tools.active,
+            "installed_toolchains": tools.installed.iter().map(|t| &t.name).collect::<Vec<_>>(),
+            "targets": tools.targets,
+        });
+        println!("{}", serde_json::to_string_pretty(&payload).unwrap_or_default());
+    } else {
+        println!("name:      {}", project.display_name());
+        println!("root:      {}", project.root().display());
+        println!("kind:      {}", project.kind.label());
+        if let Some(edition) = &project.manifest.edition {
+            println!("edition:   {edition}");
+        }
+        if let Some(toolchain) = &tools.active {
+            println!("toolchain: {toolchain}");
+        }
+        if !project.manifest.members.is_empty() {
+            println!("members:   {}", project.manifest.members.join(", "));
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_tree(dir: &Path, max: usize) -> ExitCode {
+    if !dir.is_dir() {
+        eprintln!("error: not a directory: {}", dir.display());
+        return ExitCode::FAILURE;
+    }
+    for entry in scan_file_tree(dir, max) {
+        let indent = "  ".repeat(entry.depth);
+        let marker = if entry.is_dir { "/" } else { "" };
+        println!("{indent}{}{marker}", entry.name);
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_new(parent: &Path, name: &str, category: ProjectCategory, engine_arch: EngineArch) -> ExitCode {
+    let mut request = CreateProjectRequest::new(parent, name, category);
+    request.engine_arch = engine_arch;
+    match create_project(&request) {
+        Ok(root) => {
+            println!("created {} ({})", root.display(), category.label());
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_cargo(subcommand: CargoSubcommand, args: CargoArgs) -> ExitCode {
+    let root = dir_or_cwd(args.path);
+    if !root.join("Cargo.toml").exists() {
+        eprintln!("error: no Cargo.toml in {}", root.display());
+        return ExitCode::FAILURE;
+    }
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("error: cannot start async runtime: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    runtime.block_on(async move {
+        let runner = CargoRunner::new(&root);
+        let mut request = CargoRequest::new(subcommand);
+        if let Some(package) = args.package {
+            request = request.package(package);
+        }
+        request.extra_args = args.extra;
+
+        let result = runner
+            .run(&request, |event| match event {
+                CargoEvent::Output { stream, line } => match stream {
+                    OutputStream::Stdout => println!("{line}"),
+                    OutputStream::Stderr => eprintln!("{line}"),
+                },
+                CargoEvent::Diagnostic(diagnostic) => {
+                    eprintln!("{}", diagnostic.summary());
+                }
+            })
+            .await;
+
+        match result {
+            Ok(outcome) => {
+                println!(
+                    "\n{} ({:.1}s, exit {:?})",
+                    if outcome.success { "finished successfully" } else { "failed" },
+                    outcome.duration.as_secs_f32(),
+                    outcome.exit_code
+                );
+                if outcome.success {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
+            }
+            Err(err) => {
+                eprintln!("error: {err}");
+                ExitCode::FAILURE
+            }
+        }
+    })
+}

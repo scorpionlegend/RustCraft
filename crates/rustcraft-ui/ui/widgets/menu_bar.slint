@@ -1,0 +1,53 @@
+import { Theme } from "../theme.slint";
+
+// Top menu bar. Renders menu titles and a wordmark; the dropdown itself lives
+// in the main window so it can overlay the content.
+export component MenuBar inherits Rectangle {
+    in property <[string]> titles;
+    in-out property <int> open-index: -1;
+    callback toggled(int);
+
+    height: 30px;
+    background: Theme.panel;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 12px;
+        spacing: 0;
+
+        for title[i] in titles : Rectangle {
+            width: 56px;
+            background: i == root.open-index
+                ? Theme.hover
+                : (touch.has-hover ? Theme.hover : transparent);
+
+            Text {
+                text: title;
+                color: i == root.open-index ? Theme.accent : Theme.text;
+                font-size: Theme.font-size-small;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggled(i); }
+            }
+        }
+
+        Rectangle { }
+
+        Text {
+            text: "RustCraft";
+            color: Theme.text-faint;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+        }
+    }
+
+    Rectangle {
+        y: root.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+}

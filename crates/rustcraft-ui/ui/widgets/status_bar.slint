@@ -1,0 +1,63 @@
+import { Theme } from "../theme.slint";
+
+// Bottom status bar: project, active file, toolchain and last message.
+export component StatusBar inherits Rectangle {
+    in property <string> project-name: "";
+    in property <string> active-file: "";
+    in property <string> toolchain: "";
+    in property <string> message: "";
+    in property <bool> busy: false;
+
+    height: Theme.status-height;
+    background: Theme.panel;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 14px;
+
+        Text {
+            text: root.project-name;
+            color: Theme.text;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.active-file;
+            color: Theme.text-muted;
+            font-size: 11px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Rectangle { }
+
+        if root.busy : Text {
+            text: "Working…";
+            color: Theme.accent;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.toolchain;
+            color: Theme.text-muted;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.message;
+            color: Theme.text-faint;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+    }
+
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.border;
+    }
+}

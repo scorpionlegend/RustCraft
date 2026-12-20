@@ -1,0 +1,36 @@
+// Shared data types passed between Rust and the Slint UI.
+
+export struct ExplorerEntry {
+    name: string,
+    path: string,
+    depth: int,
+    is-dir: bool,
+    expanded: bool,
+}
+
+export struct EditorTab {
+    title: string,
+    path: string,
+    modified: bool,
+}
+
+export struct DiagnosticItem {
+    file: string,
+    line: int,
+    // 0 = error, 1 = warning, 2 = note/help
+    severity: int,
+    message: string,
+}
+
+export struct ChatMessage {
+    // 0 = user, 1 = assistant, 2 = system
+    role: int,
+    text: string,
+}
+
+export struct MenuItemData {
+    label: string,
+    shortcut: string,
+    action: string,
+    enabled: bool,
+}

@@ -1,0 +1,673 @@
+//! Wires Slint callbacks to IDE services.
+//!
+//! All mutable state lives in [`Inner`] on the UI thread. Background work
+//! (Cargo, toolchain detection) sends snapshots back through
+//! `slint::invoke_from_event_loop` / `upgrade_in_event_loop`.
+
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
+
+use slint::{ModelRc, VecModel, Weak};
+use tokio::{runtime::Handle, task::JoinHandle};
+
+use rustcraft_cargo::{
+    CargoDiagnostic, CargoEvent, CargoRequest, CargoRunner, CargoSubcommand, DiagnosticSeverity,
+};
+use rustcraft_core::permissions::PermissionManager;
+use rustcraft_project::{RustProject, scan_file_tree, toolchain};
+
+use crate::{
+    App, ChatMessage, DiagnosticItem, EditorTab, ExplorerEntry, MenuItemData,
+    documents::{Document, DocumentSet, display_path},
+    tree_view::{TreeViewState, visible_entries},
+};
+
+/// Entry point used by `main`.
+pub struct AppController;
+
+impl AppController {
+    /// Build the controller, wire all callbacks and open the initial project.
+    pub fn new(ui: Weak<App>, runtime: Handle) {
+        let inner = Rc::new(Inner {
+            ui,
+            runtime,
+            project: RefCell::new(None),
+            #[allow(dead_code)] // consumed by the agent permission phases
+            permissions: RefCell::new(None),
+            entries: RefCell::new(Vec::new()),
+            tree: RefCell::new(TreeViewState::default()),
+            documents: RefCell::new(DocumentSet::default()),
+            cargo_task: RefCell::new(None),
+        });
+        inner.initialize();
+        wire(&inner);
+    }
+}
+
+struct Inner {
+    ui: Weak<App>,
+    runtime: Handle,
+    project: RefCell<Option<RustProject>>,
+    #[allow(dead_code)] // consumed by the agent permission phases
+    permissions: RefCell<Option<Arc<PermissionManager>>>,
+    entries: RefCell<Vec<rustcraft_project::FileEntry>>,
+    tree: RefCell<TreeViewState>,
+    documents: RefCell<DocumentSet>,
+    cargo_task: RefCell<Option<JoinHandle<()>>>,
+}
+
+fn wire(inner: &Rc<Inner>) {
+    let Some(ui) = inner.ui.upgrade() else {
+        return;
+    };
+
+    let this = inner.clone();
+    ui.on_menu_toggled(move |index| this.toggle_menu(index));
+
+    let this = inner.clone();
+    ui.on_menu_action(move |action| this.dispatch_menu_action(action.as_str()));
+
+    let this = inner.clone();
+    ui.on_entry_activated(move |path, is_dir| this.activate_entry(path.as_str(), is_dir));
+
+    let this = inner.clone();
+    ui.on_tab_selected(move |index| this.select_tab(index));
+
+    let this = inner.clone();
+    ui.on_tab_closed(move |index| this.close_tab(index));
+
+    let this = inner.clone();
+    ui.on_text_edited(move |index, text| this.on_text_edited(index, text.as_str()));
+
+    let this = inner.clone();
+    ui.on_save_requested(move || this.save_active());
+
+    let this = inner.clone();
+    ui.on_build_requested(move || this.start_cargo(CargoSubcommand::Build));
+
+    let this = inner.clone();
+    ui.on_check_requested(move || this.start_cargo(CargoSubcommand::Check));
+
+    let this = inner.clone();
+    ui.on_test_requested(move || this.start_cargo(CargoSubcommand::Test));
+
+    let this = inner.clone();
+    ui.on_run_requested(move || this.start_cargo(CargoSubcommand::Run));
+
+    let this = inner.clone();
+    ui.on_stop_requested(move || this.stop_cargo());
+
+    let this = inner.clone();
+    ui.on_format_requested(move || this.start_cargo(CargoSubcommand::Fmt));
+
+    let this = inner.clone();
+    ui.on_problem_activated(move |file, line| this.open_problem(file.as_str(), line));
+
+    let this = inner.clone();
+    ui.on_open_project_requested(move || this.open_project_dialog());
+
+    let this = inner.clone();
+    ui.on_refresh_requested(move || this.rescan_tree());
+
+    let this = inner.clone();
+    ui.on_bottom_tab_selected(move |index| {
+        this.update_ui(|ui| ui.set_bottom_tab(index));
+    });
+
+    let this = inner.clone();
+    ui.on_bottom_close_requested(move || {
+        this.update_ui(|ui| ui.set_bottom_visible(false));
+    });
+
+    let this = inner.clone();
+    ui.on_chat_send(move |_text| {
+        this.set_status("Configure a model provider to use the AI assistant")
+    });
+}
+
+impl Inner {
+    fn initialize(&self) {
+        self.update_ui(|ui| {
+            ui.set_entries(ModelRc::new(VecModel::from(Vec::<ExplorerEntry>::new())));
+            ui.set_tabs(ModelRc::new(VecModel::from(Vec::<EditorTab>::new())));
+            ui.set_problems(ModelRc::new(VecModel::from(Vec::<DiagnosticItem>::new())));
+            ui.set_chat(ModelRc::new(VecModel::from(Vec::<ChatMessage>::new())));
+            ui.set_menu_items(ModelRc::new(VecModel::from(Vec::<MenuItemData>::new())));
+        });
+        self.open_initial_project();
+    }
+
+    fn open_initial_project(&self) {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        if RustProject::open(&cwd).is_ok() {
+            self.open_project(&cwd);
+        } else {
+            self.set_status("Open a Rust project to begin");
+        }
+    }
+
+    fn open_project_dialog(&self) {
+        let mut dialog = rfd::FileDialog::new().set_title("Open Rust project");
+        if let Some(root) = self.project.borrow().as_ref().map(|p| p.root().to_path_buf()) {
+            dialog = dialog.set_directory(root);
+        }
+        if let Some(folder) = dialog.pick_folder() {
+            self.open_project(&folder);
+        }
+    }
+
+    fn open_file_dialog(&self) {
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Open file")
+            .add_filter("Rust source", &["rs"])
+            .add_filter("All files", &["*"]);
+        if let Some(root) = self.project.borrow().as_ref().map(|p| p.root().to_path_buf()) {
+            dialog = dialog.set_directory(root);
+        }
+        if let Some(file) = dialog.pick_file() {
+            self.open_file(&file);
+        }
+    }
+
+    fn open_project(&self, path: &Path) {
+        let project = match RustProject::open(path) {
+            Ok(project) => project,
+            Err(err) => {
+                self.set_status(&format!("Cannot open project: {err}"));
+                return;
+            }
+        };
+        let root = project.root().to_path_buf();
+        let name = project.display_name();
+        let entries = scan_file_tree(&root, 8000);
+
+        *self.project.borrow_mut() = Some(project);
+        *self.permissions.borrow_mut() = Some(Arc::new(PermissionManager::new(&root)));
+        *self.entries.borrow_mut() = entries;
+        self.tree.borrow_mut().clear();
+        self.documents.borrow_mut().clear();
+
+        self.refresh_tree();
+        self.refresh_documents();
+
+        self.update_ui(|ui| {
+            ui.set_project_name(name.into());
+            ui.set_project_path(root.to_string_lossy().into_owned().into());
+        });
+        self.set_status("Project opened");
+        self.detect_toolchain(root);
+    }
+
+    fn detect_toolchain(&self, root: PathBuf) {
+        let ui = self.ui.clone();
+        self.runtime.spawn_blocking(move || {
+            let report = toolchain::detect(Some(&root));
+            let label = report
+                .active
+                .unwrap_or_else(|| "no toolchain detected".to_string());
+            let _ = ui.upgrade_in_event_loop(move |ui| ui.set_toolchain_label(label.into()));
+        });
+    }
+
+    fn rescan_tree(&self) {
+        let Some(root) = self.project.borrow().as_ref().map(|p| p.root().to_path_buf()) else {
+            self.set_status("Open a Rust project first");
+            return;
+        };
+        *self.entries.borrow_mut() = scan_file_tree(&root, 8000);
+        self.refresh_tree();
+        self.set_status("Project files refreshed");
+    }
+
+    fn refresh_tree(&self) {
+        let entries = self.entries.borrow();
+        let tree = self.tree.borrow();
+        let visible = visible_entries(&entries, &tree.collapsed);
+        let items: Vec<ExplorerEntry> = visible
+            .iter()
+            .map(|entry| ExplorerEntry {
+                name: entry.name.clone().into(),
+                path: entry.relative_path.clone().into(),
+                depth: entry.depth as i32,
+                is_dir: entry.is_dir,
+                expanded: entry.is_dir && !tree.is_collapsed(&entry.relative_path),
+            })
+            .collect();
+        drop(entries);
+        drop(tree);
+        self.update_ui(move |ui| ui.set_entries(ModelRc::new(VecModel::from(items))));
+    }
+
+    fn activate_entry(&self, path: &str, is_dir: bool) {
+        if is_dir {
+            self.tree.borrow_mut().toggle(path);
+            self.refresh_tree();
+        } else {
+            self.open_file(Path::new(path));
+        }
+    }
+
+    fn open_file(&self, path: &Path) {
+        let resolved = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            let root = self.project.borrow().as_ref().map(|p| p.root().to_path_buf());
+            match root {
+                Some(root) => root.join(path),
+                None => {
+                    self.set_status("Open a project first");
+                    return;
+                }
+            }
+        };
+
+        match Document::load(&resolved) {
+            Ok(document) => {
+                self.documents.borrow_mut().open(document);
+                self.refresh_documents();
+            }
+            Err(err) => self.set_status(&format!("Cannot open {}: {err}", resolved.display())),
+        }
+    }
+
+    fn refresh_documents(&self) {
+        let root = self.project.borrow().as_ref().map(|p| p.root().to_path_buf());
+        let documents = self.documents.borrow();
+
+        let tabs: Vec<EditorTab> = documents
+            .documents()
+            .iter()
+            .map(|document| EditorTab {
+                title: document.title().into(),
+                path: document.path.to_string_lossy().into_owned().into(),
+                modified: document.modified,
+            })
+            .collect();
+        let active = documents.active();
+        let active_file = active
+            .map(|document| display_path(root.as_deref(), &document.path))
+            .unwrap_or_default();
+        let texts: Vec<slint::SharedString> = documents
+            .documents()
+            .iter()
+            .map(|document| document.text.as_str().into())
+            .collect();
+        let modified = active.map(|document| document.modified).unwrap_or(false);
+        let active_index = documents.active_index() as i32;
+        let has_document = active.is_some();
+        let active_path = active
+            .map(|document| document.path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        drop(documents);
+
+        self.update_ui(move |ui| {
+            ui.set_tabs(ModelRc::new(VecModel::from(tabs)));
+            ui.set_active_tab(active_index);
+            ui.set_has_document(has_document);
+            ui.set_document_modified(modified);
+            ui.set_document_texts(ModelRc::new(VecModel::from(texts)));
+            ui.set_active_document_path(active_path.into());
+            ui.set_active_file(active_file.into());
+        });
+    }
+
+    /// Update tabs and the modified flag without touching the editor text
+    /// (which would move the cursor while typing).
+    fn refresh_tab_strip(&self) {
+        let documents = self.documents.borrow();
+        let tabs: Vec<EditorTab> = documents
+            .documents()
+            .iter()
+            .map(|document| EditorTab {
+                title: document.title().into(),
+                path: document.path.to_string_lossy().into_owned().into(),
+                modified: document.modified,
+            })
+            .collect();
+        let active_index = documents.active_index() as i32;
+        let modified = documents.active().map(|d| d.modified).unwrap_or(false);
+        drop(documents);
+
+        self.update_ui(move |ui| {
+            ui.set_tabs(ModelRc::new(VecModel::from(tabs)));
+            ui.set_active_tab(active_index);
+            ui.set_document_modified(modified);
+        });
+    }
+
+    fn select_tab(&self, index: i32) {
+        if index < 0 {
+            return;
+        }
+        self.documents.borrow_mut().select(index as usize);
+        self.refresh_documents();
+    }
+
+    fn close_tab(&self, index: i32) {
+        if index < 0 {
+            return;
+        }
+        self.documents.borrow_mut().close(index as usize);
+        self.refresh_documents();
+    }
+
+    fn on_text_edited(&self, index: i32, text: &str) {
+        if index >= 0 {
+            self.documents
+                .borrow_mut()
+                .update_text_at(index as usize, text.to_string());
+        }
+        self.refresh_tab_strip();
+    }
+
+    fn save_active(&self) {
+        let result = self.documents.borrow_mut().save_active();
+        match result {
+            Ok(Some(path)) => {
+                self.refresh_tab_strip();
+                self.set_status(&format!("Saved {}", path.display()));
+            }
+            Ok(None) => self.set_status("No file open"),
+            Err(err) => self.set_status(&format!("Save failed: {err}")),
+        }
+    }
+
+    fn open_problem(&self, file: &str, line: i32) {
+        if file.is_empty() {
+            self.set_status("This problem has no source location");
+            return;
+        }
+        self.open_file(Path::new(file));
+        self.set_status(&format!("{file}:{line}"));
+    }
+
+    fn cargo_running(&self) -> bool {
+        self.cargo_task
+            .borrow()
+            .as_ref()
+            .map(|handle| !handle.is_finished())
+            .unwrap_or(false)
+    }
+
+    fn start_cargo(&self, subcommand: CargoSubcommand) {
+        let Some(root) = self.project.borrow().as_ref().map(|p| p.root().to_path_buf()) else {
+            self.set_status("Open a Rust project first");
+            return;
+        };
+        if self.cargo_running() {
+            self.set_status("A Cargo command is already running");
+            return;
+        }
+
+        self.update_ui(|ui| {
+            ui.set_cargo_running(true);
+            ui.set_output_text("".into());
+            ui.set_problems(ModelRc::new(VecModel::from(Vec::<DiagnosticItem>::new())));
+            ui.set_test_output("".into());
+        });
+
+        let ui_weak = self.ui.clone();
+        let handle = self.runtime.spawn(async move {
+            let runner = CargoRunner::new(&root);
+            let request = CargoRequest::new(subcommand);
+
+            let mut output = String::new();
+            let mut test_output = String::new();
+            let mut problems: Vec<DiagnosticItem> = Vec::new();
+            let mut pending = 0usize;
+
+            let result = runner
+                .run(&request, |event| {
+                    match event {
+                        CargoEvent::Output { line, .. } => {
+                            output.push_str(&line);
+                            output.push('\n');
+                            if subcommand == CargoSubcommand::Test {
+                                let trimmed = line.trim_start();
+                                if trimmed.starts_with("test ")
+                                    || trimmed.starts_with("running ")
+                                    || trimmed.starts_with("test result:")
+                                {
+                                    test_output.push_str(&line);
+                                    test_output.push('\n');
+                                }
+                            }
+                        }
+                        CargoEvent::Diagnostic(diagnostic) => {
+                            problems.push(diagnostic_to_ui(&diagnostic));
+                        }
+                    }
+                    pending += 1;
+                    if pending >= 20 {
+                        pending = 0;
+                        push_snapshot(&ui_weak, &output, &problems, &test_output);
+                    }
+                })
+                .await;
+
+            push_snapshot(&ui_weak, &output, &problems, &test_output);
+
+            let (message, has_problems) = match &result {
+                Ok(outcome) if outcome.success => (
+                    format!(
+                        "{} succeeded in {:.1}s",
+                        subcommand.as_str(),
+                        outcome.duration.as_secs_f32()
+                    ),
+                    false,
+                ),
+                Ok(outcome) => (
+                    format!(
+                        "{} failed (exit {:?})",
+                        subcommand.as_str(),
+                        outcome.exit_code
+                    ),
+                    !problems.is_empty(),
+                ),
+                Err(err) => (format!("{} could not run: {err}", subcommand.as_str()), false),
+            };
+
+            let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                ui.set_cargo_running(false);
+                ui.set_status_message(message.into());
+                if subcommand == CargoSubcommand::Test {
+                    ui.set_bottom_tab(2);
+                } else if has_problems {
+                    ui.set_bottom_tab(1);
+                }
+            });
+        });
+
+        *self.cargo_task.borrow_mut() = Some(handle);
+    }
+
+    fn stop_cargo(&self) {
+        if let Some(handle) = self.cargo_task.borrow_mut().take() {
+            handle.abort();
+            self.update_ui(|ui| {
+                ui.set_cargo_running(false);
+                ui.set_status_message("Cargo command stopped".into());
+            });
+        }
+    }
+
+    fn toggle_menu(&self, index: i32) {
+        let current = self.ui.upgrade().map(|ui| ui.get_open_menu()).unwrap_or(-1);
+        let next = if current == index { -1 } else { index };
+        let items = if next >= 0 {
+            self.menu_items(next as usize)
+        } else {
+            Vec::new()
+        };
+        self.update_ui(move |ui| {
+            ui.set_open_menu(next);
+            ui.set_menu_items(ModelRc::new(VecModel::from(items)));
+        });
+    }
+
+    fn menu_items(&self, index: usize) -> Vec<MenuItemData> {
+        let has_document = !self.documents.borrow().is_empty();
+        let has_project = self.project.borrow().is_some();
+        let running = self.cargo_running();
+
+        let item = |label: &str, shortcut: &str, action: &str, enabled: bool| MenuItemData {
+            label: label.into(),
+            shortcut: shortcut.into(),
+            action: action.into(),
+            enabled,
+        };
+        let separator = || MenuItemData {
+            label: "-".into(),
+            shortcut: "".into(),
+            action: "".into(),
+            enabled: false,
+        };
+
+        match index {
+            0 => vec![
+                item("New Project…", "Ctrl+Shift+N", "new-project", true),
+                item("Open Project…", "", "open-project", true),
+                item("Open File…", "Ctrl+O", "open-file", true),
+                separator(),
+                item("Save", "Ctrl+S", "save", has_document),
+                item("Close Tab", "Ctrl+W", "close-tab", has_document),
+                separator(),
+                item("Exit", "Alt+F4", "exit", true),
+            ],
+            1 => vec![
+                item("Undo", "Ctrl+Z", "undo", false),
+                item("Redo", "Ctrl+Y", "redo", false),
+                separator(),
+                item("Cut", "Ctrl+X", "cut", false),
+                item("Copy", "Ctrl+C", "copy", false),
+                item("Paste", "Ctrl+V", "paste", false),
+                separator(),
+                item("Find…", "Ctrl+F", "find", false),
+                item("Replace…", "Ctrl+H", "replace", false),
+            ],
+            2 => vec![
+                item("Toggle Explorer", "", "toggle-explorer", true),
+                item("Toggle Bottom Panel", "", "toggle-bottom", true),
+                item("Toggle AI Panel", "", "toggle-ai", true),
+            ],
+            3 => vec![
+                item("Build", "Ctrl+B", "build", has_project && !running),
+                item("Check", "", "check", has_project && !running),
+                item("Test", "", "test", has_project && !running),
+                item("Run", "F5", "run", has_project && !running),
+                separator(),
+                item("Clippy", "", "clippy", has_project && !running),
+                item("Format", "", "format", has_project && !running),
+                separator(),
+                item("Stop", "", "stop", running),
+            ],
+            4 => vec![
+                item("Terminal", "", "terminal", false),
+                item("Git", "", "git", false),
+                item("Toolchains…", "", "toolchains", false),
+                item("Settings…", "", "settings", false),
+            ],
+            5 => vec![
+                item("New Chat", "", "new-chat", false),
+                item("Manage Providers…", "", "manage-providers", false),
+            ],
+            _ => vec![
+                item("About RustCraft", "", "about", true),
+                item("Documentation", "", "documentation", false),
+            ],
+        }
+    }
+
+    fn dispatch_menu_action(&self, action: &str) {
+        match action {
+            "open-project" => self.open_project_dialog(),
+            "open-file" => self.open_file_dialog(),
+            "save" => self.save_active(),
+            "close-tab" => {
+                let index = self.documents.borrow().active_index();
+                self.close_tab(index as i32);
+            }
+            "exit" => {
+                let _ = slint::quit_event_loop();
+            }
+            "toggle-explorer" => {
+                self.update_ui(|ui| ui.set_explorer_visible(!ui.get_explorer_visible()))
+            }
+            "toggle-bottom" => {
+                self.update_ui(|ui| ui.set_bottom_visible(!ui.get_bottom_visible()))
+            }
+            "toggle-ai" => self.update_ui(|ui| ui.set_ai_visible(!ui.get_ai_visible())),
+            "build" => self.start_cargo(CargoSubcommand::Build),
+            "check" => self.start_cargo(CargoSubcommand::Check),
+            "test" => self.start_cargo(CargoSubcommand::Test),
+            "run" => self.start_cargo(CargoSubcommand::Run),
+            "clippy" => self.start_cargo(CargoSubcommand::Clippy),
+            "format" => self.start_cargo(CargoSubcommand::Fmt),
+            "stop" => self.stop_cargo(),
+            "new-project" => self.set_status(
+                "The New Project wizard UI arrives in Phase 2 - use `rustcraft-cli new` meanwhile",
+            ),
+            "about" => self.set_status(
+                "RustCraft 0.1.0 - Rust IDE with first-class AI agent integration",
+            ),
+            other => self.set_status(&format!("'{other}' is not available yet")),
+        }
+    }
+
+    fn update_ui(&self, update: impl FnOnce(&App)) {
+        if let Some(ui) = self.ui.upgrade() {
+            update(&ui);
+        }
+    }
+
+    fn set_status(&self, message: &str) {
+        let message = message.to_string();
+        self.update_ui(move |ui| ui.set_status_message(message.into()));
+    }
+}
+
+fn diagnostic_to_ui(diagnostic: &CargoDiagnostic) -> DiagnosticItem {
+    DiagnosticItem {
+        file: diagnostic
+            .file
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .into(),
+        line: diagnostic.line.unwrap_or(0) as i32,
+        severity: match diagnostic.severity {
+            DiagnosticSeverity::Error => 0,
+            DiagnosticSeverity::Warning => 1,
+            DiagnosticSeverity::Note | DiagnosticSeverity::Help => 2,
+        },
+        message: diagnostic
+            .message
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_string()
+            .into(),
+    }
+}
+
+/// Push a snapshot of streaming Cargo results to the UI thread.
+fn push_snapshot(
+    ui: &Weak<App>,
+    output: &str,
+    problems: &[DiagnosticItem],
+    tests: &str,
+) {
+    let output = output.to_string();
+    let problems = problems.to_vec();
+    let tests = tests.to_string();
+    let ui = ui.clone();
+    let _ = ui.upgrade_in_event_loop(move |ui| {
+        ui.set_output_text(output.into());
+        ui.set_problems(ModelRc::new(VecModel::from(problems)));
+        ui.set_test_output(tests.into());
+    });
+}

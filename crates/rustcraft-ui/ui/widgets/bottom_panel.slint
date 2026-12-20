@@ -1,0 +1,142 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { DiagnosticItem } from "../types.slint";
+import { IconButton } from "controls.slint";
+
+// Bottom dock: Cargo output, compiler problems and test output.
+export component BottomPanel inherits Rectangle {
+    in property <string> output-text: "";
+    in property <[DiagnosticItem]> problems;
+    in property <string> test-output: "";
+    in-out property <int> active-tab: 0;
+
+    callback tab-selected(int);
+    callback problem-activated(string, int);
+    callback close-requested();
+
+    background: Theme.panel;
+
+    VerticalLayout {
+        spacing: 0;
+
+        // Tab row
+        Rectangle {
+            height: 30px;
+            background: Theme.panel-alt;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 6px;
+                spacing: 0;
+
+                for title[i] in ["Output", "Problems", "Tests"] : Rectangle {
+                    width: 96px;
+                    background: i == root.active-tab ? Theme.panel : transparent;
+
+                    if i == root.active-tab : Rectangle {
+                        y: 0;
+                        height: 2px;
+                        background: Theme.accent;
+                    }
+
+                    Text {
+                        text: title;
+                        color: i == root.active-tab ? Theme.text : Theme.text-muted;
+                        font-size: Theme.font-size-small;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.tab-selected(i); }
+                    }
+                }
+
+                Rectangle { }
+
+                IconButton {
+                    glyph: "✕";
+                    clicked => { root.close-requested(); }
+                }
+            }
+        }
+
+        // Output
+        if root.active-tab == 0 : ScrollView {
+            Text {
+                text: root.output-text;
+                color: Theme.text-muted;
+                font-family: Theme.mono-font;
+                font-size: 12px;
+                vertical-alignment: top;
+            }
+        }
+
+        // Problems
+        if root.active-tab == 1 : ListView {
+            for problem[i] in root.problems : Rectangle {
+                height: 24px;
+                background: problem-touch.has-hover ? Theme.hover : transparent;
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+
+                    Text {
+                        text: problem.severity == 0 ? "⨉" : problem.severity == 1 ? "⚠" : "ℹ";
+                        color: problem.severity == 0
+                            ? Theme.error
+                            : problem.severity == 1
+                                ? Theme.warning
+                                : Theme.info;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: problem.message;
+                        color: Theme.text;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    Rectangle { }
+
+                    Text {
+                        text: problem.file + ":" + problem.line;
+                        color: Theme.text-faint;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                problem-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.problem-activated(problem.file, problem.line); }
+                }
+            }
+        }
+
+        // Tests
+        if root.active-tab == 2 : ScrollView {
+            Text {
+                text: root.test-output == ""
+                    ? "Run the test suite (Test button) to see results here."
+                    : root.test-output;
+                color: Theme.text-muted;
+                font-family: Theme.mono-font;
+                font-size: 12px;
+                vertical-alignment: top;
+            }
+        }
+    }
+
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.border;
+    }
+}

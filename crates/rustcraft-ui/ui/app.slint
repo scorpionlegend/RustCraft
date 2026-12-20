@@ -1,0 +1,176 @@
+// RustCraft main window: the traditional IDE interface.
+
+import { Theme } from "theme.slint";
+import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, MenuItemData } from "types.slint";
+import { MenuBar } from "widgets/menu_bar.slint";
+import { DropdownMenu } from "widgets/dropdown_menu.slint";
+import { IdeToolbar } from "widgets/toolbar.slint";
+import { ExplorerPanel } from "widgets/explorer.slint";
+import { EditorPanel } from "widgets/editor.slint";
+import { BottomPanel } from "widgets/bottom_panel.slint";
+import { AiPanel } from "widgets/ai_panel.slint";
+import { StatusBar } from "widgets/status_bar.slint";
+
+export component App inherits Window {
+    title: "RustCraft";
+    width: 1440px;
+    height: 900px;
+    background: Theme.bg;
+
+    // ---- State mirrored from Rust ----
+    in-out property <[ExplorerEntry]> entries;
+    in-out property <string> project-name: "No project open";
+    in-out property <string> project-path: "";
+    in-out property <[EditorTab]> tabs;
+    in-out property <int> active-tab: 0;
+    in-out property <[string]> document-texts;
+    in-out property <string> active-document-path: "";
+    in-out property <string> active-file: "";
+    in-out property <bool> has-document: false;
+    in-out property <bool> document-modified: false;
+    in-out property <string> output-text: "";
+    in-out property <[DiagnosticItem]> problems;
+    in-out property <string> test-output: "";
+    in-out property <int> bottom-tab: 0;
+    in-out property <string> status-message: "Ready";
+    in-out property <string> toolchain-label: "";
+    in-out property <bool> cargo-running: false;
+    in-out property <bool> explorer-visible: true;
+    in-out property <bool> bottom-visible: true;
+    in-out property <bool> ai-visible: true;
+    in-out property <bool> agent-ready: false;
+    in-out property <string> agent-status: "No AI model provider configured";
+    in-out property <[ChatMessage]> chat;
+    in-out property <int> open-menu: -1;
+    in-out property <[MenuItemData]> menu-items;
+    in-out property <[string]> menu-titles: ["File", "Edit", "View", "Run", "Tools", "AI", "Help"];
+
+    // ---- Callbacks handled by Rust ----
+    callback menu-action(string);
+    callback menu-toggled(int);
+    callback entry-activated(string, bool);
+    callback tab-selected(int);
+    callback tab-closed(int);
+    callback text-edited(int, string);
+    callback save-requested();
+    callback build-requested();
+    callback check-requested();
+    callback test-requested();
+    callback run-requested();
+    callback stop-requested();
+    callback format-requested();
+    callback problem-activated(string, int);
+    callback chat-send(string);
+    callback open-project-requested();
+    callback refresh-requested();
+    callback bottom-tab-selected(int);
+    callback bottom-close-requested();
+
+    VerticalLayout {
+        spacing: 0;
+
+        MenuBar {
+            titles: root.menu-titles;
+            open-index: root.open-menu;
+            toggled(index) => { root.menu-toggled(index); }
+        }
+
+        IdeToolbar {
+            cargo-running: root.cargo-running;
+            has-document: root.has-document;
+            build-clicked => { root.build-requested(); }
+            check-clicked => { root.check-requested(); }
+            test-clicked => { root.test-requested(); }
+            run-clicked => { root.run-requested(); }
+            stop-clicked => { root.stop-requested(); }
+            save-clicked => { root.save-requested(); }
+            format-clicked => { root.format-requested(); }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+
+            HorizontalLayout {
+                spacing: 0;
+
+                if root.explorer-visible : ExplorerPanel {
+                    width: 280px;
+                    project-name: root.project-name;
+                    project-path: root.project-path;
+                    entries: root.entries;
+                    entry-activated(path, is-dir) => { root.entry-activated(path, is-dir); }
+                    open-project-requested => { root.open-project-requested(); }
+                    refresh-requested => { root.refresh-requested(); }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+
+                    VerticalLayout {
+                        spacing: 0;
+
+                        EditorPanel {
+                            vertical-stretch: 1;
+                            tabs: root.tabs;
+                            active-tab: root.active-tab;
+                            texts: root.document-texts;
+                            active-path: root.active-document-path;
+                            file-path: root.active-file;
+                            has-document: root.has-document;
+                            modified: root.document-modified;
+                            tab-selected(index) => { root.tab-selected(index); }
+                            tab-closed(index) => { root.tab-closed(index); }
+                            text-edited(index, text) => { root.text-edited(index, text); }
+                            save-requested => { root.save-requested(); }
+                        }
+
+                        if root.bottom-visible : BottomPanel {
+                            height: 220px;
+                            output-text: root.output-text;
+                            problems: root.problems;
+                            test-output: root.test-output;
+                            active-tab: root.bottom-tab;
+                            tab-selected(index) => { root.bottom-tab-selected(index); }
+                            problem-activated(file, line) => { root.problem-activated(file, line); }
+                            close-requested => { root.bottom-close-requested(); }
+                        }
+                    }
+                }
+
+                if root.ai-visible : AiPanel {
+                    width: 320px;
+                    agent-ready: root.agent-ready;
+                    agent-status: root.agent-status;
+                    messages: root.chat;
+                    send(text) => { root.chat-send(text); }
+                    configure-requested => { }
+                }
+            }
+        }
+
+        StatusBar {
+            project-name: root.project-name;
+            active-file: root.active-file;
+            toolchain: root.toolchain-label;
+            message: root.status-message;
+            busy: root.cargo-running;
+        }
+    }
+
+    // Menu dropdown overlay (declared last so it renders above the content).
+    if root.open-menu >= 0 : TouchArea {
+        width: root.width;
+        height: root.height;
+        clicked => { root.open-menu = -1; }
+    }
+
+    if root.open-menu >= 0 : DropdownMenu {
+        x: 8px + root.open-menu * 56px;
+        y: 30px;
+        items: root.menu-items;
+        activated(action) => {
+            root.open-menu = -1;
+            root.menu-action(action);
+        }
+    }
+}

@@ -1,0 +1,93 @@
+import { Theme } from "../theme.slint";
+
+// Small flat button used by the toolbar and panel headers.
+export component ToolButton inherits Rectangle {
+    in property <string> label;
+    in property <string> glyph: "";
+    in property <bool> enabled: true;
+    in property <bool> accent: false;
+    callback clicked;
+
+    height: 26px;
+    border-radius: 4px;
+    background: !enabled
+        ? transparent
+        : accent
+            ? (touch.has-hover ? Theme.accent-soft : transparent)
+            : (touch.has-hover ? Theme.hover : transparent);
+    border-width: accent && enabled ? 1px : 0px;
+    border-color: Theme.accent;
+
+    content := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        alignment: center;
+
+        if glyph != "": Text {
+            text: glyph;
+            color: !enabled ? Theme.text-faint : accent ? Theme.accent : Theme.text-muted;
+            vertical-alignment: center;
+            font-size: 12px;
+        }
+
+        Text {
+            text: label;
+            color: !enabled ? Theme.text-faint : Theme.text;
+            vertical-alignment: center;
+            font-size: Theme.font-size-small;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// A small icon-only square button.
+export component IconButton inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    width: 22px;
+    height: 22px;
+    border-radius: 3px;
+    background: touch.has-hover && enabled ? Theme.hover : transparent;
+
+    Text {
+        text: root.glyph;
+        color: root.enabled ? Theme.text-muted : Theme.text-faint;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-size: 12px;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// 1px horizontal rule.
+export component HSeparator inherits Rectangle {
+    height: 1px;
+    background: Theme.border;
+}
+
+// 1px vertical rule.
+export component VSeparator inherits Rectangle {
+    width: 1px;
+    background: Theme.border;
+}

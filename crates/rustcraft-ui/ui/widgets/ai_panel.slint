@@ -1,0 +1,142 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { ChatMessage } from "../types.slint";
+import { ToolButton } from "controls.slint";
+
+// AI assistant dock. The agent engine arrives in a later phase; until a
+// model provider is configured the input is disabled and the panel says so.
+export component AiPanel inherits Rectangle {
+    in property <bool> agent-ready: false;
+    in property <string> agent-status: "";
+    in property <[ChatMessage]> messages;
+
+    callback send(string);
+    callback configure-requested();
+
+    property <string> draft: "";
+
+    background: Theme.panel;
+
+    VerticalLayout {
+        spacing: 0;
+
+        // Header
+        Rectangle {
+            height: 30px;
+            background: Theme.panel;
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 8px;
+
+                Text {
+                    text: "AI ASSISTANT";
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { }
+
+                ToolButton {
+                    label: "Models";
+                    enabled: false;
+                    clicked => { root.configure-requested(); }
+                }
+            }
+        }
+
+        // Conversation
+        ListView {
+            for message[i] in root.messages : Rectangle {
+                height: text-item.preferred-height + 20px;
+
+                text-item := Text {
+                    x: 12px;
+                    y: 8px;
+                    width: parent.width - 24px;
+                    text: message.text;
+                    color: message.role == 0 ? Theme.text : Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // Empty state
+        if root.messages.length == 0 : Rectangle {
+            VerticalLayout {
+                alignment: center;
+                padding: 20px;
+                spacing: 8px;
+
+                Text {
+                    text: "AI coding agent";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: root.agent-status;
+                    color: Theme.text-faint;
+                    font-size: Theme.font-size-small;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // Composer
+        Rectangle {
+            height: 78px;
+            background: Theme.panel-alt;
+
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+
+                LineEdit {
+                    enabled: root.agent-ready;
+                    placeholder-text: root.agent-ready
+                        ? "Ask about your project…"
+                        : "No model provider configured";
+                    text <=> root.draft;
+                    accepted => {
+                        if (root.agent-ready && root.draft != "") {
+                            root.send(root.draft);
+                            root.draft = "";
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    Rectangle { }
+
+                    ToolButton {
+                        label: "Send";
+                        accent: true;
+                        enabled: root.agent-ready && root.draft != "";
+                        clicked => {
+                            root.send(root.draft);
+                            root.draft = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        x: 0;
+        width: 1px;
+        background: Theme.border;
+    }
+}

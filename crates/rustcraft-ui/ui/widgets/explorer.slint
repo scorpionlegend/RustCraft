@@ -1,0 +1,139 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { ExplorerEntry } from "../types.slint";
+import { IconButton } from "controls.slint";
+
+// Project file tree. The Rust side flattens the tree and handles
+// expand/collapse, so this panel only renders rows.
+export component ExplorerPanel inherits Rectangle {
+    in property <[ExplorerEntry]> entries;
+    in property <string> project-name: "";
+    in property <string> project-path: "";
+    in-out property <string> selected-path: "";
+
+    callback entry-activated(string, bool);
+    callback open-project-requested();
+    callback refresh-requested();
+
+    background: Theme.panel;
+
+    VerticalLayout {
+        spacing: 0;
+
+        // Header
+        Rectangle {
+            height: 30px;
+            background: Theme.panel;
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 6px;
+
+                Text {
+                    text: "EXPLORER";
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { }
+
+                IconButton {
+                    glyph: "+";
+                    clicked => { root.open-project-requested(); }
+                }
+                IconButton {
+                    glyph: "⟳";
+                    enabled: root.project-path != "";
+                    clicked => { root.refresh-requested(); }
+                }
+            }
+        }
+
+        // Empty state
+        if project-path == "" : Rectangle {
+            VerticalLayout {
+                alignment: center;
+                padding: 16px;
+                spacing: 10px;
+
+                Text {
+                    text: "No project open";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    horizontal-alignment: center;
+                }
+
+                Rectangle {
+                    height: 28px;
+                    width: 140px;
+                    border-radius: 4px;
+                    background: open-touch.has-hover ? Theme.hover : Theme.panel-alt;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    Text {
+                        text: "Open Project…";
+                        color: Theme.text;
+                        font-size: Theme.font-size-small;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    open-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-project-requested(); }
+                    }
+                }
+            }
+        }
+
+        // File list
+        if project-path != "" : ListView {
+            for entry[i] in root.entries : Rectangle {
+                height: Theme.row-height;
+                background: root.selected-path == entry.path
+                    ? Theme.selection
+                    : (row-touch.has-hover ? Theme.hover : transparent);
+
+                HorizontalLayout {
+                    padding-left: 10px + entry.depth * 14px;
+                    padding-right: 8px;
+                    spacing: 5px;
+
+                    Text {
+                        text: entry.is-dir
+                            ? (entry.expanded ? "▾" : "▸")
+                            : "·";
+                        color: entry.is-dir ? Theme.accent : Theme.text-faint;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: entry.name;
+                        color: entry.is-dir ? Theme.text : Theme.text-muted;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                row-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.selected-path = entry.path;
+                        root.entry-activated(entry.path, entry.is-dir);
+                    }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        x: root.width - 1px;
+        width: 1px;
+        background: Theme.border;
+    }
+}
