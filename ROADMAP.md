@@ -35,13 +35,13 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 ✅ Toolchain manager (install stable/beta/nightly, set default, add/remove targets, pin project toolchain, cross-compilation build target)  
 ✅ rustdoc access (inline hover documentation via rust-analyzer, `cargo doc` generation and opening the generated HTML)  
 
-## Phase 5 - Build, run, test, terminal (in progress)
+## Phase 5 - Build, run, test, terminal (complete)
 
 ✅ Build/run/test controls with cancel, streamed output, problems and a structured test results panel  
 
 ✅ Integrated terminal (ConPTY/pty): session, VT100 screen, key input, resize, Terminal tab; verified against real PowerShell and cmd.exe  
 
-- [ ] Clippy and rustfmt workflows surfaced in the UI
+✅ Clippy and rustfmt workflows surfaced in the UI (Clippy toolbar action with diagnostics in Problems, Format, Check Formatting)  
 
 ## Phase 6 - AI agent foundation (planned)
 

@@ -8,6 +8,7 @@ export component IdeToolbar inherits Rectangle {
 
     callback build-clicked();
     callback check-clicked();
+    callback clippy-clicked();
     callback test-clicked();
     callback run-clicked();
     callback stop-clicked();
@@ -32,6 +33,11 @@ export component IdeToolbar inherits Rectangle {
             label: "Check";
             enabled: !root.cargo-running;
             clicked => { root.check-clicked(); }
+        }
+        ToolButton {
+            label: "Clippy";
+            enabled: !root.cargo-running;
+            clicked => { root.clippy-clicked(); }
         }
         ToolButton {
             label: "Test";

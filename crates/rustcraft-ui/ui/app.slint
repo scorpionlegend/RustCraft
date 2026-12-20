@@ -144,6 +144,7 @@ export component App inherits Window {
     callback save-requested();
     callback build-requested();
     callback check-requested();
+    callback clippy-requested();
     callback test-requested();
     callback run-requested();
     callback stop-requested();
@@ -197,6 +198,7 @@ export component App inherits Window {
             has-document: root.has-document;
             build-clicked => { root.build-requested(); }
             check-clicked => { root.check-requested(); }
+            clippy-clicked => { root.clippy-requested(); }
             test-clicked => { root.test-requested(); }
             run-clicked => { root.run-requested(); }
             stop-clicked => { root.stop-requested(); }

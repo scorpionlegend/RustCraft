@@ -325,6 +325,15 @@ mod tests {
 
         let run = CargoRequest::new(CargoSubcommand::Run).arg("--release");
         assert_eq!(run.to_args(), vec!["run", "--release"]);
+
+        let fmt_check = CargoRequest::new(CargoSubcommand::FmtCheck);
+        assert_eq!(fmt_check.to_args(), vec!["fmt", "--check"]);
+
+        let clippy = CargoRequest::new(CargoSubcommand::Clippy).arg("--all-targets");
+        assert_eq!(
+            clippy.to_args(),
+            vec!["clippy", "--message-format=json", "--all-targets"]
+        );
     }
 
     #[test]

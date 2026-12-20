@@ -238,6 +238,9 @@ fn wire(inner: &Rc<Inner>) {
     ui.on_check_requested(move || this.start_cargo(CargoSubcommand::Check));
 
     let this = inner.clone();
+    ui.on_clippy_requested(move || this.start_cargo(CargoSubcommand::Clippy));
+
+    let this = inner.clone();
     ui.on_test_requested(move || this.start_cargo(CargoSubcommand::Test));
 
     let this = inner.clone();
@@ -2171,6 +2174,7 @@ impl Inner {
                 separator(),
                 item("Clippy", "", "clippy", has_project && !running),
                 item("Format", "", "format", has_project && !running),
+                item("Check Formatting", "", "fmt-check", has_project && !running),
                 separator(),
                 item("Stop", "", "stop", running),
             ],
@@ -2240,6 +2244,7 @@ impl Inner {
             "run" => self.start_cargo(CargoSubcommand::Run),
             "clippy" => self.start_cargo(CargoSubcommand::Clippy),
             "format" => self.start_cargo(CargoSubcommand::Fmt),
+            "fmt-check" => self.start_cargo(CargoSubcommand::FmtCheck),
             "stop" => self.stop_cargo(),
             "new-project" => self.open_wizard(),
             "git" => {
