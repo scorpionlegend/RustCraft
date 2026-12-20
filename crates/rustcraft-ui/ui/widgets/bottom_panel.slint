@@ -4,11 +4,13 @@ import { DiagnosticItem, GitBranchItem, GitCommitItem, GitFileItem } from "../ty
 import { IconButton } from "controls.slint";
 import { GitPanel } from "git_panel.slint";
 
-// Bottom dock: Cargo output, compiler problems and test output.
+// Bottom dock: Cargo output, compiler problems, test results and Git.
 export component BottomPanel inherits Rectangle {
     in property <string> output-text: "";
     in property <[DiagnosticItem]> problems;
     in property <string> test-output: "";
+    in property <string> test-summary: "";
+    in property <bool> test-success: true;
     in-out property <int> active-tab: 0;
 
     callback tab-selected(int);
@@ -148,15 +150,31 @@ export component BottomPanel inherits Rectangle {
         }
 
         // Tests
-        if root.active-tab == 2 : ScrollView {
-            Text {
-                text: root.test-output == ""
-                    ? "Run the test suite (Test button) to see results here."
-                    : root.test-output;
-                color: Theme.text-muted;
-                font-family: Theme.mono-font;
-                font-size: 12px;
-                vertical-alignment: top;
+        if root.active-tab == 2 : VerticalLayout {
+            if root.test-summary != "" : Rectangle {
+                height: 24px;
+                background: Theme.panel-alt;
+
+                Text {
+                    x: 10px;
+                    text: root.test-summary;
+                    color: root.test-success ? Theme.success : Theme.error;
+                    font-size: 11px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+
+            ScrollView {
+                Text {
+                    text: root.test-output == ""
+                        ? "Run the test suite (Test button) to see results here."
+                        : root.test-output;
+                    color: Theme.text-muted;
+                    font-family: Theme.mono-font;
+                    font-size: 12px;
+                    vertical-alignment: top;
+                }
             }
         }
 

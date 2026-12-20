@@ -7,8 +7,10 @@
 pub mod ansi;
 pub mod diagnostics;
 pub mod runner;
+pub mod test_results;
 
 pub use diagnostics::{CargoDiagnostic, DiagnosticSeverity};
 pub use runner::{
     CargoError, CargoEvent, CargoOutcome, CargoRequest, CargoRunner, CargoSubcommand, OutputStream,
 };
+pub use test_results::{TestSummary, parse_test_output};

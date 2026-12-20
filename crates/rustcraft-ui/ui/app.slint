@@ -54,6 +54,8 @@ export component App inherits Window {
     in-out property <string> output-text: "";
     in-out property <[DiagnosticItem]> problems;
     in-out property <string> test-output: "";
+    in-out property <string> test-summary: "";
+    in-out property <bool> test-success: true;
     in-out property <int> bottom-tab: 0;
     in-out property <string> status-message: "Ready";
     in-out property <string> toolchain-label: "";
@@ -275,6 +277,8 @@ export component App inherits Window {
                             output-text: root.output-text;
                             problems: root.problems;
                             test-output: root.test-output;
+                            test-summary: root.test-summary;
+                            test-success: root.test-success;
                             active-tab: root.bottom-tab;
                             tab-selected(index) => { root.bottom-tab-selected(index); }
                             problem-activated(file, line, column) => { root.problem-activated(file, line, column); }

@@ -35,9 +35,10 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 ✅ Toolchain manager (install stable/beta/nightly, set default, add/remove targets, pin project toolchain, cross-compilation build target)  
 ✅ rustdoc access (inline hover documentation via rust-analyzer, `cargo doc` generation and opening the generated HTML)  
 
-## Phase 5 - Build, run, test, terminal (planned)
+## Phase 5 - Build, run, test, terminal (in progress)
 
-- [ ] Build/run/test controls with cancel, output, test results panel
+✅ Build/run/test controls with cancel, streamed output, problems and a structured test results panel  
+
 - [ ] Integrated terminal (ConPTY/pty)
 - [ ] Clippy and rustfmt workflows surfaced in the UI
 

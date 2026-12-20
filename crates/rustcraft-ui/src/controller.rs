@@ -1933,6 +1933,10 @@ impl Inner {
             ui.set_output_text("".into());
             ui.set_problems(ModelRc::new(VecModel::from(Vec::<DiagnosticItem>::new())));
             ui.set_test_output("".into());
+            ui.set_test_summary("".into());
+            ui.set_test_success(true);
+            ui.set_bottom_visible(true);
+            ui.set_bottom_tab(0);
         });
 
         let ui_weak = self.ui.clone();
@@ -1942,6 +1946,7 @@ impl Inner {
 
             let mut output = String::new();
             let mut test_output = String::new();
+            let mut test_summary = rustcraft_cargo::TestSummary::default();
             let mut problems: Vec<DiagnosticItem> = Vec::new();
             let mut pending = 0usize;
 
@@ -1952,6 +1957,10 @@ impl Inner {
                             output.push_str(&line);
                             output.push('\n');
                             if subcommand == CargoSubcommand::Test {
+                                rustcraft_cargo::test_results::update_summary(
+                                    &mut test_summary,
+                                    &line,
+                                );
                                 let trimmed = line.trim_start();
                                 if trimmed.starts_with("test ")
                                     || trimmed.starts_with("running ")
@@ -1996,10 +2005,14 @@ impl Inner {
                 Err(err) => (format!("{} could not run: {err}", subcommand.as_str()), false),
             };
 
+            let test_summary_line = test_summary.summary_line();
+            let test_success = test_summary.is_success();
             let _ = ui_weak.upgrade_in_event_loop(move |ui| {
                 ui.set_cargo_running(false);
                 ui.set_status_message(message.into());
                 if subcommand == CargoSubcommand::Test {
+                    ui.set_test_summary(test_summary_line.into());
+                    ui.set_test_success(test_success);
                     ui.set_bottom_tab(2);
                 } else if has_problems {
                     ui.set_bottom_tab(1);
