@@ -11,13 +11,16 @@ name = "rustcraft"
 path = "src/main.rs"
 
 [dependencies]
+rustcraft-agent.workspace = true
 rustcraft-cargo.workspace = true
 rustcraft-core.workspace = true
 rustcraft-editor.workspace = true
 rustcraft-git.workspace = true
 rustcraft-lsp.workspace = true
+rustcraft-opencode.workspace = true
 rustcraft-project.workspace = true
 rustcraft-terminal.workspace = true
+rustcraft-tools.workspace = true
 anyhow.workspace = true
 arboard = "3"
 rfd = "0.18"
@@ -30,4 +33,5 @@ slint-build = "1.19"
 
 [dev-dependencies]
 tempfile = "3"
+serde_json.workspace = true
 

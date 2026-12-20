@@ -109,6 +109,9 @@ pub struct AgentEngine {
     events: broadcast::Sender<IdeEvent>,
     project_root: PathBuf,
     max_steps: usize,
+    proposals: Option<Arc<rustcraft_core::edits::ProposalBroker>>,
+    /// Facts about the open project appended to the system prompt.
+    project_context: Option<String>,
 }
 
 impl AgentEngine {
@@ -128,7 +131,25 @@ impl AgentEngine {
             events,
             project_root: project_root.into(),
             max_steps: 24,
+            proposals: None,
+            project_context: None,
         }
+    }
+
+    /// Facts about the open project (name, layout, workspace members)
+    /// appended to the system prompt of every run.
+    pub fn with_project_context(mut self, context: impl Into<String>) -> Self {
+        self.project_context = Some(context.into());
+        self
+    }
+
+    /// Route file edits through a proposal broker (diff preview + approval).
+    pub fn with_proposals(
+        mut self,
+        proposals: Arc<rustcraft_core::edits::ProposalBroker>,
+    ) -> Self {
+        self.proposals = Some(proposals);
+        self
     }
 
     /// Maximum model round-trips before giving up.
@@ -159,7 +180,12 @@ impl AgentEngine {
         user_input: &str,
     ) -> Result<AgentReply, AgentError> {
         if history.first().map(|message| message.role) != Some(Role::System) {
-            history.insert(0, ChatMessage::system(mode.system_prompt()));
+            let mut prompt = mode.system_prompt().to_string();
+            if let Some(context) = &self.project_context {
+                prompt.push_str("\n\n");
+                prompt.push_str(context);
+            }
+            history.insert(0, ChatMessage::system(prompt));
         }
         history.push(ChatMessage::user(user_input));
 
@@ -231,11 +257,14 @@ impl AgentEngine {
             };
         }
 
-        let ctx = ToolContext::new(
+        let mut ctx = ToolContext::new(
             &self.project_root,
             self.permissions.clone(),
             self.events.clone(),
         );
+        if let Some(proposals) = &self.proposals {
+            ctx = ctx.with_proposals(proposals.clone());
+        }
 
         match tool.call(&ctx, call.arguments.clone()).await {
             Ok(output) => AgentStep {
@@ -417,6 +446,28 @@ mod tests {
             events,
             root,
         )
+    }
+
+    #[tokio::test]
+    async fn project_context_is_appended_to_system_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let permissions = Arc::new(PermissionManager::new(dir.path()));
+        let tool = Arc::new(MockTool::new(None));
+        let broker = Arc::new(PermissionBroker::default());
+        let (events, _rx) = broadcast::channel(16);
+        let engine = engine(permissions, tool, broker, events, dir.path())
+            .with_project_context("Project: demo\nRoot: C:/demo");
+
+        let mut history = Vec::new();
+        engine
+            .run(AgentMode::Code, &mut history, "hello")
+            .await
+            .unwrap();
+
+        assert_eq!(history[0].role, Role::System);
+        let prompt = history[0].content.as_deref().unwrap();
+        assert!(prompt.contains("Project: demo"), "prompt: {prompt}");
+        assert!(prompt.contains("Root: C:/demo"), "prompt: {prompt}");
     }
 
     #[tokio::test]

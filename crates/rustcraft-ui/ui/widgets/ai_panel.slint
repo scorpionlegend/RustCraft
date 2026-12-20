@@ -1,33 +1,63 @@
-import { LineEdit, ListView } from "std-widgets.slint";
+import { ComboBox, LineEdit, ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { ChatMessage } from "../types.slint";
-import { ToolButton } from "controls.slint";
+import { ChatMessage, DiffLine } from "../types.slint";
+import { HSeparator, ToolButton } from "controls.slint";
 
-// AI assistant dock. The agent engine arrives in a later phase; until a
-// model provider is configured the input is disabled and the panel says so.
+// AI assistant dock shared by both backends (RustCraft AI and OpenCode).
+// Conversation histories live in Rust; this component only renders state and
+// reports user intent through callbacks.
 export component AiPanel inherits Rectangle {
     in property <bool> agent-ready: false;
     in property <string> agent-status: "";
     in property <[ChatMessage]> messages;
 
-    callback send(string);
-    callback configure-requested();
+    // Backend / model switcher.
+    in property <[string]> backend-names;
+    in property <int> backend-index: 0;
+    in property <[string]> model-names;
+    in property <int> model-index: -1;
 
-    property <string> draft: "";
+    // OpenCode connection state.
+    in property <bool> connected: false;
+    in property <string> connection-status: "Not connected";
+    in-out property <string> server-url: "";
+
+    // Activity stream and turn state.
+    in property <[string]> activity;
+    in property <bool> busy: false;
+
+    // Pending permission request (OpenCode, native tools or file edits).
+    in property <bool> permission-visible: false;
+    in property <string> permission-title: "";
+    in property <string> permission-detail: "";
+    in property <[DiffLine]> permission-diff;
+
+    in-out property <int> tab-index: 0;
+    in-out property <string> draft: "";
+
+    callback send(string);
+    callback backend-changed(string);
+    callback model-changed(string);
+    callback settings-requested();
+    callback reconnect-requested();
+    callback permission-replied(int);
+    callback server-url-edited(string);
+    callback stop-requested();
+    callback tab-changed(int);
 
     background: Theme.panel;
 
     VerticalLayout {
         spacing: 0;
 
-        // Header
+        // ---- Header -----------------------------------------------------
         Rectangle {
-            height: 30px;
-            background: Theme.panel;
+            height: 32px;
 
             HorizontalLayout {
                 padding-left: 12px;
-                padding-right: 8px;
+                padding-right: 6px;
+                spacing: 6px;
 
                 Text {
                     text: "AI ASSISTANT";
@@ -39,101 +69,432 @@ export component AiPanel inherits Rectangle {
 
                 Rectangle { }
 
-                ToolButton {
-                    label: "Models";
-                    enabled: false;
-                    clicked => { root.configure-requested(); }
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: root.connected ? Theme.success : Theme.text-faint;
+                }
+
+                Text {
+                    text: root.connection-status;
+                    color: root.connected ? Theme.success : Theme.text-faint;
+                    font-size: 11px;
+                    vertical-alignment: center;
                 }
             }
         }
 
-        // Conversation
-        ListView {
-            for message[i] in root.messages : Rectangle {
-                height: text-item.preferred-height + 20px;
+        HSeparator { }
 
-                text-item := Text {
-                    x: 12px;
-                    y: 8px;
-                    width: parent.width - 24px;
-                    text: message.text;
-                    color: message.role == 0 ? Theme.text : Theme.text-muted;
-                    font-size: Theme.font-size-small;
-                    wrap: word-wrap;
+        // ---- Tabs -------------------------------------------------------
+        Rectangle {
+            height: 30px;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 2px;
+
+                // Chat
+                Rectangle {
+                    width: chat-label.preferred-width + 16px;
+                    background: root.tab-index == 0 ? Theme.hover : transparent;
+                    border-radius: 4px;
+
+                    chat-label := Text {
+                        text: "Chat";
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        font-size: Theme.font-size-small;
+                        color: root.tab-index == 0 ? Theme.text : Theme.text-muted;
+                    }
+
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.tab-index = 0; root.tab-changed(0); }
+                    }
                 }
+
+                // Tools
+                Rectangle {
+                    width: tools-label.preferred-width + 16px;
+                    background: root.tab-index == 1 ? Theme.hover : transparent;
+                    border-radius: 4px;
+
+                    tools-label := Text {
+                        text: "Tools";
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        font-size: Theme.font-size-small;
+                        color: root.tab-index == 1 ? Theme.text : Theme.text-muted;
+                    }
+
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.tab-index = 1; root.tab-changed(1); }
+                    }
+                }
+
+                // Settings
+                Rectangle {
+                    width: settings-label.preferred-width + 16px;
+                    background: root.tab-index == 2 ? Theme.hover : transparent;
+                    border-radius: 4px;
+
+                    settings-label := Text {
+                        text: "Settings";
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        font-size: Theme.font-size-small;
+                        color: root.tab-index == 2 ? Theme.text : Theme.text-muted;
+                    }
+
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.tab-index = 2; root.tab-changed(2); }
+                    }
+                }
+
+                Rectangle { }
             }
         }
 
-        // Empty state
-        if root.messages.length == 0 : Rectangle {
+        HSeparator { }
+
+        // ---- Chat tab ---------------------------------------------------
+        if root.tab-index == 0 : Rectangle {
+            vertical-stretch: 1;
+
             VerticalLayout {
-                alignment: center;
-                padding: 20px;
-                spacing: 8px;
+                spacing: 0;
 
-                Text {
-                    text: "AI coding agent";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-size;
-                    horizontal-alignment: center;
+                // Conversation.
+                Rectangle {
+                    vertical-stretch: 1;
+
+                    ListView {
+                        width: parent.width;
+                        height: parent.height;
+
+                        for message[i] in root.messages : Rectangle {
+                            height: bubble.preferred-height + 12px;
+
+                            bubble := VerticalLayout {
+                                padding: 6px;
+                                spacing: 2px;
+
+                                Text {
+                                    text: message.text;
+                                    font-size: Theme.font-size-small;
+                                    wrap: word-wrap;
+                                    color: message.role == 0
+                                        ? Theme.text
+                                        : message.role == 1
+                                            ? Theme.text
+                                            : message.role == 2
+                                                ? Theme.text-muted
+                                                : message.role == 3
+                                                    ? Theme.info
+                                                    : Theme.error;
+                                }
+
+                                if message.detail != "" : Text {
+                                    text: message.detail;
+                                    font-size: 11px;
+                                    font-family: Theme.mono-font;
+                                    wrap: word-wrap;
+                                    color: Theme.text-faint;
+                                    overflow: clip;
+                                }
+                            }
+
+                            // A subtle left accent marks the speaker.
+                            Rectangle {
+                                x: 0;
+                                width: 2px;
+                                height: parent.height;
+                                background: message.role == 0
+                                    ? Theme.accent
+                                    : message.role == 3
+                                        ? Theme.info
+                                        : message.role == 4
+                                            ? Theme.error
+                                            : transparent;
+                            }
+                        }
+                    }
                 }
 
+                // Empty state.
+                if root.messages.length == 0 : Rectangle {
+                    height: 60px;
+                    VerticalLayout {
+                        alignment: center;
+                        padding: 12px;
+                        spacing: 4px;
+
+                        Text {
+                            text: root.agent-ready ? "Ask about your project" : "AI coding agent";
+                            color: Theme.text-muted;
+                            font-size: Theme.font-size;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: root.agent-status;
+                            color: Theme.text-faint;
+                            font-size: Theme.font-size-small;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                // Pending permission / edit proposal.
+                if root.permission-visible : Rectangle {
+                    height: 220px;
+                    background: Theme.panel-alt;
+                    border-width: 1px;
+                    border-color: Theme.warning;
+
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 4px;
+
+                        Text {
+                            text: root.permission-title;
+                            color: Theme.warning;
+                            font-size: Theme.font-size-small;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+
+                        // File-edit proposals show a colored, scrollable diff.
+                        if root.permission-diff.length > 0 : ListView {
+                            vertical-stretch: 1;
+
+                            for line[i] in root.permission-diff : Rectangle {
+                                height: diff-text.preferred-height;
+
+                                diff-text := Text {
+                                    width: parent.width;
+                                    text: line.text;
+                                    font-size: 11px;
+                                    font-family: Theme.mono-font;
+                                    color: line.kind == 1
+                                        ? Theme.success
+                                        : line.kind == 2
+                                            ? Theme.error
+                                            : line.kind == 3
+                                                ? Theme.text-muted
+                                                : Theme.text-faint;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        // Other requests show their summary text.
+                        if root.permission-diff.length == 0 : Text {
+                            text: root.permission-detail;
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                            font-family: Theme.mono-font;
+                            wrap: word-wrap;
+                            overflow: clip;
+                            vertical-stretch: 1;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Rectangle { }
+                            ToolButton {
+                                label: "Reject";
+                                clicked => { root.permission-replied(0); }
+                            }
+                            ToolButton {
+                                label: "Always";
+                                clicked => { root.permission-replied(2); }
+                            }
+                            ToolButton {
+                                label: "Allow";
+                                accent: true;
+                                clicked => { root.permission-replied(1); }
+                            }
+                        }
+                    }
+                }
+
+                // Composer.
+                Rectangle {
+                    height: composer.preferred-height + 16px;
+                    background: Theme.panel-alt;
+
+                    composer := VerticalLayout {
+                        padding: 8px;
+                        spacing: 6px;
+
+                        // Backend selector.
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            ComboBox {
+                                model: root.backend-names;
+                                current-index: root.backend-index;
+                                selected(value) => { root.backend-changed(value); }
+                            }
+
+                            Rectangle { }
+
+                            ToolButton {
+                                label: "Reconnect";
+                                enabled: !root.connected;
+                                clicked => { root.reconnect-requested(); }
+                            }
+                        }
+
+                        // Model selector.
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            ComboBox {
+                                model: root.model-names;
+                                current-index: root.model-index;
+                                selected(value) => { root.model-changed(value); }
+                            }
+
+                            Rectangle { }
+
+                            ToolButton {
+                                label: "Settings";
+                                clicked => { root.settings-requested(); }
+                            }
+                        }
+
+                        LineEdit {
+                            enabled: root.agent-ready;
+                            placeholder-text: root.agent-ready
+                                ? "Ask about your project…"
+                                : root.agent-status;
+                            text <=> root.draft;
+                            accepted => {
+                                if (root.agent-ready && root.draft != "") {
+                                    root.send(root.draft);
+                                    root.draft = "";
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Rectangle { }
+
+                            if root.busy : ToolButton {
+                                label: "Stop";
+                                clicked => { root.stop-requested(); }
+                            }
+
+                            ToolButton {
+                                label: "Send";
+                                accent: true;
+                                enabled: root.agent-ready && root.draft != "";
+                                clicked => {
+                                    root.send(root.draft);
+                                    root.draft = "";
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- Tools tab --------------------------------------------------
+        if root.tab-index == 1 : Rectangle {
+            vertical-stretch: 1;
+
+            if root.activity.length == 0 : Rectangle {
                 Text {
-                    text: root.agent-status;
+                    text: "No agent activity yet";
                     color: Theme.text-faint;
                     font-size: Theme.font-size-small;
                     horizontal-alignment: center;
-                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+            }
+
+            ListView {
+                width: parent.width;
+                height: parent.height;
+
+                for line[i] in root.activity : Rectangle {
+                    height: activity-text.preferred-height + 10px;
+
+                    activity-text := Text {
+                        x: 10px;
+                        y: 5px;
+                        width: parent.width - 20px;
+                        text: line;
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                        font-family: Theme.mono-font;
+                        wrap: word-wrap;
+                    }
                 }
             }
         }
 
-        // Composer
-        Rectangle {
-            height: 78px;
-            background: Theme.panel-alt;
-
-            Rectangle {
-                y: 0;
-                height: 1px;
-                background: Theme.border;
-            }
+        // ---- Settings tab ----------------------------------------------
+        if root.tab-index == 2 : Rectangle {
+            vertical-stretch: 1;
 
             VerticalLayout {
-                padding: 8px;
-                spacing: 6px;
+                padding: 12px;
+                spacing: 8px;
+
+                Text {
+                    text: "OpenCode server";
+                    color: Theme.text;
+                    font-size: Theme.font-size-small;
+                    font-weight: 600;
+                }
 
                 LineEdit {
-                    enabled: root.agent-ready;
-                    placeholder-text: root.agent-ready
-                        ? "Ask about your project…"
-                        : "No model provider configured";
-                    text <=> root.draft;
-                    accepted => {
-                        if (root.agent-ready && root.draft != "") {
-                            root.send(root.draft);
-                            root.draft = "";
-                        }
-                    }
+                    text <=> root.server-url;
+                    edited(url) => { root.server-url-edited(url); }
                 }
 
                 HorizontalLayout {
                     Rectangle { }
-
                     ToolButton {
-                        label: "Send";
+                        label: "Reconnect";
                         accent: true;
-                        enabled: root.agent-ready && root.draft != "";
-                        clicked => {
-                            root.send(root.draft);
-                            root.draft = "";
-                        }
+                        clicked => { root.reconnect-requested(); }
                     }
                 }
+
+                Text {
+                    text: root.connection-status;
+                    color: root.connected ? Theme.success : Theme.text-faint;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                HSeparator { }
+
+                Text {
+                    text: "RustCraft AI models come from the RustCraft configuration (config.toml). OpenCode models come from the OpenCode server configured above.";
+                    color: Theme.text-faint;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                Rectangle { }
             }
         }
     }
 
+    // Left border against the editor.
     Rectangle {
         x: 0;
         width: 1px;

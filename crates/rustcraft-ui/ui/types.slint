@@ -36,6 +36,13 @@ export struct ChatMessage {
     // 0 = user, 1 = assistant, 2 = system
     role: int,
     text: string,
+    detail: string,
+}
+
+export struct DiffLine {
+    text: string,
+    // 0 = context, 1 = added, 2 = removed, 3 = header/meta
+    kind: int,
 }
 
 export struct MenuItemData {

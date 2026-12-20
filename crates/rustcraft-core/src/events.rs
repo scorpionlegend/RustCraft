@@ -9,7 +9,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use crate::permissions::Capability;
+use crate::{edits::FileEdit, permissions::Capability};
 
 /// Identifies who performed an action: the built-in agent or an external one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -135,5 +135,11 @@ pub enum IdeEvent {
     PermissionResolved {
         request_id: u64,
         granted: bool,
+    },
+    /// An agent wants to modify files; the user must accept or reject it.
+    FileEditProposed {
+        proposal_id: u64,
+        agent: AgentId,
+        files: Vec<FileEdit>,
     },
 }

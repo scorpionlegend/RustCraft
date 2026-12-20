@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 export { Theme } from "theme.slint";
-import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, CaretPos, CompletionItemData, ToolchainItem, TerminalKey, TerminalRunData, EditorCommand } from "types.slint";
+import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, DiffLine, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, CaretPos, CompletionItemData, ToolchainItem, TerminalKey, TerminalRunData, EditorCommand } from "types.slint";
 import { MenuBar } from "widgets/menu_bar.slint";
 import { DropdownMenu } from "widgets/dropdown_menu.slint";
 import { IdeToolbar } from "widgets/toolbar.slint";
@@ -66,6 +66,21 @@ export component App inherits Window {
     in-out property <bool> agent-ready: false;
     in-out property <string> agent-status: "No AI model provider configured";
     in-out property <[ChatMessage]> chat;
+    // ---- AI assistant (shared by the RustCraft and OpenCode backends) ----
+    in-out property <[string]> chat-backends: ["OpenCode", "RustCraft"];
+    in-out property <int> chat-backend: 1;
+    in-out property <[string]> chat-models;
+    in-out property <int> chat-model: -1;
+    in-out property <bool> opencode-connected: false;
+    in-out property <string> opencode-status: "Not connected";
+    in-out property <string> opencode-url: "";
+    in-out property <[string]> chat-activity;
+    in-out property <bool> chat-busy: false;
+    in-out property <bool> chat-permission-visible: false;
+    in-out property <string> chat-permission-title: "";
+    in-out property <string> chat-permission-detail: "";
+    in-out property <[DiffLine]> chat-permission-diff;
+    in-out property <int> chat-tab: 0;
     in-out property <int> open-menu: -1;
     in-out property <[MenuItemData]> menu-items;
     in-out property <[string]> menu-titles: ["File", "Edit", "View", "Run", "Tools", "AI", "Help"];
@@ -152,6 +167,13 @@ export component App inherits Window {
     callback problem-activated(string, int, int);
     callback problems-changed();
     callback chat-send(string);
+    callback chat-backend-changed(string);
+    callback chat-model-changed(string);
+    callback chat-settings-requested();
+    callback chat-reconnect-requested();
+    callback chat-permission-replied(int);
+    callback chat-stop-requested();
+    callback opencode-url-edited(string);
     callback open-project-requested();
     callback refresh-requested();
     callback bottom-tab-selected(int);
@@ -343,8 +365,29 @@ export component App inherits Window {
                     agent-ready: root.agent-ready;
                     agent-status: root.agent-status;
                     messages: root.chat;
+                    backend-names: root.chat-backends;
+                    backend-index: root.chat-backend;
+                    model-names: root.chat-models;
+                    model-index: root.chat-model;
+                    connected: root.opencode-connected;
+                    connection-status: root.opencode-status;
+                    server-url <=> root.opencode-url;
+                    activity: root.chat-activity;
+                    busy: root.chat-busy;
+                    permission-visible: root.chat-permission-visible;
+                    permission-title: root.chat-permission-title;
+                    permission-detail: root.chat-permission-detail;
+                    permission-diff: root.chat-permission-diff;
+                    tab-index <=> root.chat-tab;
                     send(text) => { root.chat-send(text); }
-                    configure-requested => { }
+                    backend-changed(index) => { root.chat-backend-changed(index); }
+                    model-changed(index) => { root.chat-model-changed(index); }
+                    settings-requested => { root.chat-settings-requested(); }
+                    reconnect-requested => { root.chat-reconnect-requested(); }
+                    permission-replied(choice) => { root.chat-permission-replied(choice); }
+                    server-url-edited(url) => { root.opencode-url-edited(url); }
+                    stop-requested => { root.chat-stop-requested(); }
+                    tab-changed(index) => { root.chat-tab = index; }
                 }
             }
         }

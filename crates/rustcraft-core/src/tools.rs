@@ -30,6 +30,8 @@ pub struct ToolContext {
     pub project_root: PathBuf,
     pub permissions: Arc<PermissionManager>,
     pub events: broadcast::Sender<IdeEvent>,
+    /// Routes file-edit proposals to the user for approval.
+    pub proposals: Option<Arc<crate::edits::ProposalBroker>>,
 }
 
 impl ToolContext {
@@ -42,7 +44,14 @@ impl ToolContext {
             project_root: project_root.into(),
             permissions,
             events,
+            proposals: None,
         }
+    }
+
+    /// Attach the proposal broker used by editing tools.
+    pub fn with_proposals(mut self, proposals: Arc<crate::edits::ProposalBroker>) -> Self {
+        self.proposals = Some(proposals);
+        self
     }
 
     /// Publish an event, ignoring "no receivers" errors.

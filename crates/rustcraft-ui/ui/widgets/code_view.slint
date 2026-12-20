@@ -96,6 +96,13 @@ export component CodeView inherits Rectangle {
                 return EventResult.reject;
             }
 
+            // Alt-modified keys are shortcuts (multi-cursor is handled
+            // above), never text: without this, Alt+Space and friends fall
+            // through to the insert branch below.
+            if (event.modifiers.alt) {
+                return EventResult.reject;
+            }
+
             if (event.text == Key.Escape) {
                 root.editor-command(EditorCommand.Escape, "", false);
                 return EventResult.accept;

@@ -15,30 +15,40 @@ use std::{
 use slint::{ComponentHandle, Model, ModelRc, VecModel, Weak};
 use tokio::{
     runtime::Handle,
-    sync::mpsc,
+    sync::{broadcast, mpsc},
     task::JoinHandle,
 };
 
+use rustcraft_agent::{AgentEngine, AgentMode, OpenAiCompatibleProvider, PermissionBroker};
 use rustcraft_cargo::{
     CargoDiagnostic, CargoEvent, CargoRequest, CargoRunner, CargoSubcommand, DiagnosticSeverity,
 };
 use rustcraft_core::{
-    permissions::PermissionManager, recents::RecentProjects, theme::{ThemeConfig, parse_hex_color},
+    config::{ChatBackend as ConfigChatBackend, RustCraftConfig},
+    edits::ProposalBroker,
+    events::IdeEvent,
+    permissions::PermissionManager,
+    recents::RecentProjects,
+    theme::{ThemeConfig, parse_hex_color},
+    tools::ToolRegistry,
 };
 use rustcraft_editor::{EditorSession, SearchOptions, TokenKind, highlight_rust};
 use rustcraft_git::GitRepo;
 use rustcraft_lsp::{LspClient, LspError};
-use rustcraft_terminal::{TerminalColor, TerminalSession, TerminalSnapshot};
+use rustcraft_opencode::{OpenCodeClient, OpenCodeEvent, PermissionDecision};
 use rustcraft_project::{
     ARCHIVE_EXTENSION, CreateProjectRequest, EngineArch, ProjectCategory, RustProject,
     create_project, export_project, import_project, scan_file_tree, template_preview, toolchain,
 };
+use rustcraft_terminal::{TerminalColor, TerminalSession, TerminalSnapshot};
+use rustcraft_tools::register_default_tools;
 
 use crate::{
-    App, CategoryInfo, CaretPos, ChatMessage, CodeSpan, CompletionItemData, DiagnosticItem,
-    EditorCommand, EditorTab, ExplorerEntry, GitBranchItem, GitCommitItem, GitFileItem,
-    MenuItemData, SelectionRect, Theme, ToolchainItem, UnderlineRect,
-    TerminalKey, TerminalRunData,
+    App, CaretPos, CategoryInfo, ChatMessage, CodeSpan, CompletionItemData, DiagnosticItem,
+    DiffLine as UiDiffLine, EditorCommand, EditorTab, ExplorerEntry, GitBranchItem, GitCommitItem,
+    GitFileItem, MenuItemData, SelectionRect, TerminalKey, TerminalRunData, Theme, ToolchainItem,
+    UnderlineRect,
+    chat::{Backend, ChatEntry, ChatEvent, ChatState, PendingPermission, ROLE_USER},
     documents::{Document, DocumentSet, display_path},
     tree_view::{TreeViewState, visible_entries},
 };
@@ -55,8 +65,7 @@ impl AppController {
             .map(|path| RecentProjects::load(path).unwrap_or_default())
             .unwrap_or_default();
 
-        let theme_path =
-            ThemeConfig::default_path().unwrap_or_else(|| PathBuf::from("theme.toml"));
+        let theme_path = ThemeConfig::default_path().unwrap_or_else(|| PathBuf::from("theme.toml"));
         let theme = ThemeConfig::load(&theme_path).unwrap_or_default();
         if !theme_path.exists() {
             // Write the defaults so users can discover and edit every key.
@@ -64,11 +73,25 @@ impl AppController {
         }
         let syntax = SyntaxPalette::from_config(&theme);
 
+        let config_path = RustCraftConfig::default_path();
+        let config = config_path
+            .as_deref()
+            .map(|path| RustCraftConfig::load(path).unwrap_or_default())
+            .unwrap_or_default();
+        let mut chat = ChatState::default();
+        chat.backend = match config.agent.preferred_backend {
+            ConfigChatBackend::OpenCode => Backend::OpenCode,
+            ConfigChatBackend::RustCraft => Backend::RustCraft,
+        };
+        if let Some(url) = &config.agent.opencode_url {
+            chat.opencode.server_url = url.clone();
+        }
+        let (chat_events, chat_receiver) = mpsc::unbounded_channel();
+
         let inner = Rc::new(Inner {
             ui,
             runtime,
             project: RefCell::new(None),
-            #[allow(dead_code)] // consumed by the agent permission phases
             permissions: RefCell::new(None),
             entries: RefCell::new(Vec::new()),
             tree: RefCell::new(TreeViewState::default()),
@@ -87,9 +110,18 @@ impl AppController {
             terminal_size: RefCell::new((100, 28)),
             terminal_timer: RefCell::new(None),
             terminal_exited: std::cell::Cell::new(false),
+            config: RefCell::new(config),
+            config_path,
+            chat: RefCell::new(chat),
+            chat_events,
+            chat_timer: RefCell::new(None),
+            opencode_task: RefCell::new(None),
+            native_engine: RefCell::new(None),
+            permission_broker: RefCell::new(None),
+            proposal_broker: RefCell::new(None),
         });
         inner.initialize();
-        wire(&inner);
+        wire(&inner, chat_receiver);
         inner.apply_theme_to_ui();
     }
 }
@@ -98,7 +130,6 @@ struct Inner {
     ui: Weak<App>,
     runtime: Handle,
     project: RefCell<Option<RustProject>>,
-    #[allow(dead_code)] // consumed by the agent permission phases
     permissions: RefCell<Option<Arc<PermissionManager>>>,
     entries: RefCell<Vec<rustcraft_project::FileEntry>>,
     tree: RefCell<TreeViewState>,
@@ -119,6 +150,19 @@ struct Inner {
     terminal_size: RefCell<(u16, u16)>,
     terminal_timer: RefCell<Option<slint::Timer>>,
     terminal_exited: std::cell::Cell<bool>,
+    /// User configuration (permissions, providers, chat backend).
+    config: RefCell<RustCraftConfig>,
+    config_path: Option<PathBuf>,
+    /// AI assistant state shared by both backends.
+    chat: RefCell<ChatState>,
+    /// Sender cloned by background chat tasks; polled by `chat_timer`.
+    chat_events: mpsc::UnboundedSender<ChatEvent>,
+    chat_timer: RefCell<Option<slint::Timer>>,
+    /// Running OpenCode event-stream task, aborted on reconnect.
+    opencode_task: RefCell<Option<JoinHandle<()>>>,
+    native_engine: RefCell<Option<Arc<AgentEngine>>>,
+    permission_broker: RefCell<Option<Arc<PermissionBroker>>>,
+    proposal_broker: RefCell<Option<Arc<ProposalBroker>>>,
 }
 
 /// Language server plus the channel feeding its diagnostics worker.
@@ -127,7 +171,7 @@ struct LspHandle {
     diagnostics: mpsc::UnboundedSender<PathBuf>,
 }
 
-fn wire(inner: &Rc<Inner>) {
+fn wire(inner: &Rc<Inner>, mut chat_receiver: mpsc::UnboundedReceiver<ChatEvent>) {
     let Some(ui) = inner.ui.upgrade() else {
         return;
     };
@@ -182,9 +226,7 @@ fn wire(inner: &Rc<Inner>) {
     ui.on_docs_close_requested(move || this.update_ui(|ui| ui.set_docs_visible(false)));
 
     let this = inner.clone();
-    ui.on_lsp_navigate(move |file, line, column| {
-        this.open_problem(file.as_str(), line, column)
-    });
+    ui.on_lsp_navigate(move |file, line, column| this.open_problem(file.as_str(), line, column));
 
     let this = inner.clone();
     ui.on_lsp_ready(move |ok, message| this.on_lsp_ready(ok, message.as_str()));
@@ -266,8 +308,8 @@ fn wire(inner: &Rc<Inner>) {
     let this = inner.clone();
     ui.on_refresh_requested(move || this.rescan_tree());
 
-        let this = inner.clone();
-        ui.on_bottom_tab_selected(move |index| this.bottom_tab_selected(index));
+    let this = inner.clone();
+    ui.on_bottom_tab_selected(move |index| this.bottom_tab_selected(index));
 
     let this = inner.clone();
     ui.on_bottom_close_requested(move || {
@@ -275,18 +317,35 @@ fn wire(inner: &Rc<Inner>) {
     });
 
     let this = inner.clone();
-    ui.on_chat_send(move |_text| {
-        this.set_status("Configure a model provider to use the AI assistant")
+    ui.on_chat_send(move |text| this.send_chat(text.to_string()));
+
+    let this = inner.clone();
+    ui.on_chat_backend_changed(move |name| this.select_backend_by_name(name.as_str()));
+
+    let this = inner.clone();
+    ui.on_chat_model_changed(move |label| this.select_chat_model_by_label(label.as_str()));
+
+    let this = inner.clone();
+    ui.on_chat_settings_requested(move || {
+        // The settings tab hosts the OpenCode connection and model info.
+        this.update_ui(|ui| ui.set_chat_tab(2));
     });
 
     let this = inner.clone();
+    ui.on_chat_reconnect_requested(move || this.connect_opencode());
+
+    let this = inner.clone();
+    ui.on_chat_permission_replied(move |choice| this.resolve_chat_permission(choice));
+
+    let this = inner.clone();
+    ui.on_chat_stop_requested(move || this.stop_chat());
+
+    let this = inner.clone();
+    ui.on_opencode_url_edited(move |url| this.set_opencode_url(url.to_string()));
+
+    let this = inner.clone();
     ui.on_wizard_create_requested(move |name, parent, category, engine_arch| {
-        this.create_project_from_wizard(
-            name.as_str(),
-            parent.as_str(),
-            category,
-            engine_arch,
-        )
+        this.create_project_from_wizard(name.as_str(), parent.as_str(), category, engine_arch)
     });
 
     let this = inner.clone();
@@ -372,6 +431,26 @@ fn wire(inner: &Rc<Inner>) {
         },
     );
     *inner.terminal_timer.borrow_mut() = Some(timer);
+
+    // Drain chat events produced by background AI tasks (UI thread only).
+    let weak = Rc::downgrade(inner);
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(50),
+        move || {
+            if let Some(inner) = weak.upgrade() {
+                let mut changed = false;
+                while let Ok(event) = chat_receiver.try_recv() {
+                    changed |= inner.chat.borrow_mut().apply(event);
+                }
+                if changed {
+                    inner.refresh_chat_ui();
+                }
+            }
+        },
+    );
+    *inner.chat_timer.borrow_mut() = Some(timer);
 }
 
 impl Inner {
@@ -384,6 +463,7 @@ impl Inner {
             ui.set_menu_items(ModelRc::new(VecModel::from(Vec::<MenuItemData>::new())));
         });
         self.initialize_wizard();
+        self.refresh_chat_ui();
         self.open_initial_project();
     }
 
@@ -396,8 +476,10 @@ impl Inner {
                 has_engine_arch: category.supports_engine_arch(),
             })
             .collect();
-        let archs: Vec<slint::SharedString> =
-            EngineArch::ALL.iter().map(|arch| arch.label().into()).collect();
+        let archs: Vec<slint::SharedString> = EngineArch::ALL
+            .iter()
+            .map(|arch| arch.label().into())
+            .collect();
         self.update_ui(move |ui| {
             ui.set_wizard_categories(ModelRc::new(VecModel::from(categories)));
             ui.set_wizard_engine_archs(ModelRc::new(VecModel::from(archs)));
@@ -460,7 +542,13 @@ impl Inner {
         });
     }
 
-    fn create_project_from_wizard(&self, name: &str, parent: &str, category: i32, engine_arch: i32) {
+    fn create_project_from_wizard(
+        &self,
+        name: &str,
+        parent: &str,
+        category: i32,
+        engine_arch: i32,
+    ) {
         let Some(category) = ProjectCategory::ALL.get(category.max(0) as usize).copied() else {
             self.set_wizard_error("Unknown project category");
             return;
@@ -501,7 +589,12 @@ impl Inner {
 
     fn open_project_dialog(&self) {
         let mut dialog = rfd::FileDialog::new().set_title("Open Rust project");
-        if let Some(root) = self.project.borrow().as_ref().map(|p| p.root().to_path_buf()) {
+        if let Some(root) = self
+            .project
+            .borrow()
+            .as_ref()
+            .map(|p| p.root().to_path_buf())
+        {
             dialog = dialog.set_directory(root);
         }
         if let Some(folder) = dialog.pick_folder() {
@@ -514,7 +607,12 @@ impl Inner {
             .set_title("Open file")
             .add_filter("Rust source", &["rs"])
             .add_filter("All files", &["*"]);
-        if let Some(root) = self.project.borrow().as_ref().map(|p| p.root().to_path_buf()) {
+        if let Some(root) = self
+            .project
+            .borrow()
+            .as_ref()
+            .map(|p| p.root().to_path_buf())
+        {
             dialog = dialog.set_directory(root);
         }
         if let Some(file) = dialog.pick_file() {
@@ -555,6 +653,21 @@ impl Inner {
         });
         self.set_status("Project opened");
         self.detect_toolchain(root);
+        // A new project starts with fresh conversations; both backends are
+        // reconnected against the new workspace root.
+        {
+            let mut chat = self.chat.borrow_mut();
+            chat.opencode.session = None;
+            chat.opencode.busy = false;
+            chat.opencode_entries.clear();
+            chat.native.history.clear();
+            chat.native.busy = false;
+            chat.permission = None;
+            chat.pending_permissions.clear();
+            chat.activity.clear();
+        }
+        self.setup_native_agent();
+        self.connect_opencode();
     }
 
     fn detect_toolchain(&self, root: PathBuf) {
@@ -789,7 +902,12 @@ impl Inner {
     }
 
     fn rescan_tree(&self) {
-        let Some(root) = self.project.borrow().as_ref().map(|p| p.root().to_path_buf()) else {
+        let Some(root) = self
+            .project
+            .borrow()
+            .as_ref()
+            .map(|p| p.root().to_path_buf())
+        else {
             self.set_status("Open a Rust project first");
             return;
         };
@@ -830,7 +948,11 @@ impl Inner {
         let resolved = if path.is_absolute() {
             path.to_path_buf()
         } else {
-            let root = self.project.borrow().as_ref().map(|p| p.root().to_path_buf());
+            let root = self
+                .project
+                .borrow()
+                .as_ref()
+                .map(|p| p.root().to_path_buf());
             match root {
                 Some(root) => root.join(path),
                 None => {
@@ -851,7 +973,11 @@ impl Inner {
     }
 
     fn document_snapshot(&self) -> DocumentSnapshot {
-        let root = self.project.borrow().as_ref().map(|p| p.root().to_path_buf());
+        let root = self
+            .project
+            .borrow()
+            .as_ref()
+            .map(|p| p.root().to_path_buf());
         let documents = self.documents.borrow();
 
         let tabs = documents
@@ -1081,14 +1207,7 @@ impl Inner {
         }
     }
 
-    fn handle_pointer_pressed(
-        &self,
-        x: f32,
-        y: f32,
-        char_width: f32,
-        line_height: f32,
-        mode: i32,
-    ) {
+    fn handle_pointer_pressed(&self, x: f32, y: f32, char_width: f32, line_height: f32, mode: i32) {
         if char_width <= 0.0 || line_height <= 0.0 {
             return;
         }
@@ -1219,7 +1338,9 @@ impl Inner {
     }
 
     fn sync_all_documents(&self) {
-        let Some(client) = self.lsp_client() else { return };
+        let Some(client) = self.lsp_client() else {
+            return;
+        };
         let documents = self.documents.borrow();
         for document in documents.documents() {
             let _ = client.open_document(&document.path, &document.text());
@@ -1228,7 +1349,9 @@ impl Inner {
     }
 
     fn sync_active_document_opened(&self) {
-        let Some(client) = self.lsp_client() else { return };
+        let Some(client) = self.lsp_client() else {
+            return;
+        };
         if let Some(document) = self.documents.borrow().active() {
             let _ = client.open_document(&document.path, &document.text());
             self.request_diagnostics(&document.path);
@@ -1236,7 +1359,9 @@ impl Inner {
     }
 
     fn sync_active_document_changed(&self) {
-        let Some(client) = self.lsp_client() else { return };
+        let Some(client) = self.lsp_client() else {
+            return;
+        };
         if let Some(document) = self.documents.borrow().active() {
             let _ = client.change_document(&document.path, &document.text());
             self.request_diagnostics(&document.path);
@@ -1244,7 +1369,9 @@ impl Inner {
     }
 
     fn sync_active_document_saved(&self) {
-        let Some(client) = self.lsp_client() else { return };
+        let Some(client) = self.lsp_client() else {
+            return;
+        };
         if let Some(document) = self.documents.borrow().active() {
             let _ = client.save_document(&document.path);
             self.request_diagnostics(&document.path);
@@ -1361,7 +1488,11 @@ impl Inner {
             return;
         };
         let ui_weak = self.ui.clone();
-        let root = self.project.borrow().as_ref().map(|p| p.root().to_path_buf());
+        let root = self
+            .project
+            .borrow()
+            .as_ref()
+            .map(|p| p.root().to_path_buf());
         self.runtime.spawn(async move {
             match client.references(&path, line, column).await {
                 Ok(locations) => {
@@ -1398,12 +1529,20 @@ impl Inner {
     }
 
     fn open_toolchains(&self) {
-        let root = self.project.borrow().as_ref().map(|p| p.root().to_path_buf());
+        let root = self
+            .project
+            .borrow()
+            .as_ref()
+            .map(|p| p.root().to_path_buf());
         let report = toolchain::detect(root.as_deref());
         let pin_channel = report
             .active
             .as_deref()
-            .map(|active| toolchain::ToolchainChannel::parse(active).label().to_string())
+            .map(|active| {
+                toolchain::ToolchainChannel::parse(active)
+                    .label()
+                    .to_string()
+            })
             .unwrap_or_else(|| "stable".into());
         let project_target = root
             .as_deref()
@@ -1418,7 +1557,11 @@ impl Inner {
     }
 
     fn refresh_toolchain_ui(&self) {
-        let root = self.project.borrow().as_ref().map(|p| p.root().to_path_buf());
+        let root = self
+            .project
+            .borrow()
+            .as_ref()
+            .map(|p| p.root().to_path_buf());
         let report = toolchain::detect(root.as_deref());
         let project_target = root
             .as_deref()
@@ -1430,7 +1573,11 @@ impl Inner {
     fn active_toolchain_name(&self) -> Option<String> {
         self.ui.upgrade().and_then(|ui| {
             let active = ui.get_toolchain_active().to_string();
-            if active.is_empty() { None } else { Some(active) }
+            if active.is_empty() {
+                None
+            } else {
+                Some(active)
+            }
         })
     }
 
@@ -1445,7 +1592,11 @@ impl Inner {
             ui.set_toolchain_status(description.into());
         });
         let ui_weak = self.ui.clone();
-        let root = self.project.borrow().as_ref().map(|p| p.root().to_path_buf());
+        let root = self
+            .project
+            .borrow()
+            .as_ref()
+            .map(|p| p.root().to_path_buf());
         self.runtime.spawn_blocking(move || {
             let result = operation();
             let report = toolchain::detect(root.as_deref());
@@ -1456,7 +1607,11 @@ impl Inner {
             let message = match result {
                 Ok(output) => {
                     let last = output.lines().last().unwrap_or("").trim().to_string();
-                    if last.is_empty() { "Done".to_string() } else { last }
+                    if last.is_empty() {
+                        "Done".to_string()
+                    } else {
+                        last
+                    }
                 }
                 Err(err) => format!("error: {err}"),
             };
@@ -1476,9 +1631,10 @@ impl Inner {
         };
         let name = item.name.to_string();
         drop(ui);
-        self.toolchain_run(format!("Setting default toolchain to {name}…"), move || {
-            toolchain::set_default_toolchain(&name)
-        });
+        self.toolchain_run(
+            format!("Setting default toolchain to {name}…"),
+            move || toolchain::set_default_toolchain(&name),
+        );
     }
 
     fn toolchain_install(&self, channel: &str) {
@@ -1505,19 +1661,32 @@ impl Inner {
     }
 
     fn toolchain_pin(&self, channel: &str) {
-        let Some(root) = self.project.borrow().as_ref().map(|p| p.root().to_path_buf()) else {
+        let Some(root) = self
+            .project
+            .borrow()
+            .as_ref()
+            .map(|p| p.root().to_path_buf())
+        else {
             self.set_status("Open a project first");
             return;
         };
         let channel = channel.to_string();
-        self.toolchain_run(format!("Pinning {channel} for this project…"), move || {
-            toolchain::pin_project_toolchain(&root, &channel)
-                .map(|path| format!("Updated {}", path.display()))
-        });
+        self.toolchain_run(
+            format!("Pinning {channel} for this project…"),
+            move || {
+                toolchain::pin_project_toolchain(&root, &channel)
+                    .map(|path| format!("Updated {}", path.display()))
+            },
+        );
     }
 
     fn toolchain_set_build_target(&self, target: Option<&str>) {
-        let Some(root) = self.project.borrow().as_ref().map(|p| p.root().to_path_buf()) else {
+        let Some(root) = self
+            .project
+            .borrow()
+            .as_ref()
+            .map(|p| p.root().to_path_buf())
+        else {
             self.set_status("Open a project first");
             return;
         };
@@ -1578,7 +1747,9 @@ impl Inner {
             doc_root.join("index.html")
         };
         if !target.exists() {
-            self.set_status("No generated documentation - run Tools > Generate Documentation first");
+            self.set_status(
+                "No generated documentation - run Tools > Generate Documentation first",
+            );
             return;
         }
         let path_text = target.to_string_lossy().replace('\\', "/");
@@ -1940,7 +2111,9 @@ impl Inner {
                 if end == column_index {
                     end = (column_index + 1).min(line_chars.len().max(column_index + 1));
                 }
-                let start = session.document().line_col_to_char(line_index, column_index);
+                let start = session
+                    .document()
+                    .line_col_to_char(line_index, column_index);
                 let end = session.document().line_col_to_char(line_index, end);
                 session.select_range(start, end);
             }
@@ -1958,7 +2131,12 @@ impl Inner {
     }
 
     fn start_cargo(&self, subcommand: CargoSubcommand) {
-        let Some(root) = self.project.borrow().as_ref().map(|p| p.root().to_path_buf()) else {
+        let Some(root) = self
+            .project
+            .borrow()
+            .as_ref()
+            .map(|p| p.root().to_path_buf())
+        else {
             self.set_status("Open a Rust project first");
             return;
         };
@@ -1979,6 +2157,7 @@ impl Inner {
         });
 
         let ui_weak = self.ui.clone();
+        let chat_sender = self.chat_events.clone();
         let handle = self.runtime.spawn(async move {
             let runner = CargoRunner::new(&root);
             let request = CargoRequest::new(subcommand);
@@ -2041,11 +2220,18 @@ impl Inner {
                     ),
                     !problems.is_empty(),
                 ),
-                Err(err) => (format!("{} could not run: {err}", subcommand.as_str()), false),
+                Err(err) => (
+                    format!("{} could not run: {err}", subcommand.as_str()),
+                    false,
+                ),
             };
 
             let test_summary_line = test_summary.summary_line();
             let test_success = test_summary.is_success();
+            let _ = chat_sender.send(ChatEvent::Activity {
+                session_id: String::new(),
+                line: format!("cargo {}: {}", subcommand.as_str(), message),
+            });
             let _ = ui_weak.upgrade_in_event_loop(move |ui| {
                 ui.set_cargo_running(false);
                 ui.set_status_message(message.into());
@@ -2156,7 +2342,12 @@ impl Inner {
                 separator(),
                 item("Completion", "Ctrl+Space", "completion", has_document),
                 item("Go to Definition", "F12", "go-to-definition", has_document),
-                item("Find References", "Shift+F12", "find-references", has_document),
+                item(
+                    "Find References",
+                    "Shift+F12",
+                    "find-references",
+                    has_document,
+                ),
                 item("Show Documentation", "Ctrl+Q", "show-docs", has_document),
             ],
             2 => vec![
@@ -2233,9 +2424,7 @@ impl Inner {
             "toggle-explorer" => {
                 self.update_ui(|ui| ui.set_explorer_visible(!ui.get_explorer_visible()))
             }
-            "toggle-bottom" => {
-                self.update_ui(|ui| ui.set_bottom_visible(!ui.get_bottom_visible()))
-            }
+            "toggle-bottom" => self.update_ui(|ui| ui.set_bottom_visible(!ui.get_bottom_visible())),
             "toggle-ai" => self.update_ui(|ui| ui.set_ai_visible(!ui.get_ai_visible())),
             "reload-theme" => self.reload_theme(),
             "build" => self.start_cargo(CargoSubcommand::Build),
@@ -2247,6 +2436,8 @@ impl Inner {
             "fmt-check" => self.start_cargo(CargoSubcommand::FmtCheck),
             "stop" => self.stop_cargo(),
             "new-project" => self.open_wizard(),
+            "new-chat" => self.new_chat(),
+            "manage-providers" => self.update_ui(|ui| ui.set_chat_tab(2)),
             "git" => {
                 self.update_ui(|ui| {
                     ui.set_bottom_visible(true);
@@ -2269,9 +2460,9 @@ impl Inner {
                 });
                 self.restart_terminal();
             }
-            "about" => self.set_status(
-                "RustCraft 0.1.0 - Rust IDE with first-class AI agent integration",
-            ),
+            "about" => {
+                self.set_status("RustCraft 0.1.0 - Rust IDE with first-class AI agent integration")
+            }
             other => self.set_status(&format!("'{other}' is not available yet")),
         }
     }
@@ -2285,6 +2476,639 @@ impl Inner {
     fn set_status(&self, message: &str) {
         let message = message.to_string();
         self.update_ui(move |ui| ui.set_status_message(message.into()));
+    }
+
+    // ---- AI assistant ---------------------------------------------------
+
+    /// Project directory shared by both AI backends.
+    fn project_root(&self) -> Option<PathBuf> {
+        self.project
+            .borrow()
+            .as_ref()
+            .map(|project| project.root().to_path_buf())
+    }
+
+    /// A compact description of the open project for the agent's system
+    /// prompt: name, kind, root and workspace members.
+    fn project_context(&self) -> String {
+        let project = self.project.borrow();
+        let Some(project) = project.as_ref() else {
+            return String::new();
+        };
+        let manifest = &project.manifest;
+        let mut context = format!(
+            "Project: {} ({})\nRoot: {}",
+            project.display_name(),
+            project.kind.label().to_lowercase(),
+            project.root().display()
+        );
+        if let Some(edition) = &manifest.edition {
+            context.push_str(&format!("\nRust edition: {edition}"));
+        }
+        if !manifest.members.is_empty() {
+            context.push_str(&format!(
+                "\nWorkspace members: {}",
+                manifest.members.join(", ")
+            ));
+        }
+        context
+    }
+
+    /// Push the current chat state into the UI.
+    fn refresh_chat_ui(&self) {
+        self.sync_native_models();
+        let state = self.chat.borrow();
+        let entries: Vec<ChatMessage> = state
+            .entries()
+            .iter()
+            .map(|entry| ChatMessage {
+                role: entry.role,
+                text: entry.text.clone().into(),
+                detail: entry.detail.clone().into(),
+            })
+            .collect();
+        let models: Vec<slint::SharedString> =
+            state.model_labels().into_iter().map(Into::into).collect();
+        let activity: Vec<slint::SharedString> = state
+            .activity
+            .iter()
+            .map(|line| line.clone().into())
+            .collect();
+        let backends: Vec<slint::SharedString> = Backend::ALL
+            .iter()
+            .map(|backend| backend.label().into())
+            .collect();
+        let backend_index = state.backend.index();
+        let model_index = state.model_index();
+        let busy = match state.backend {
+            Backend::OpenCode => state.opencode.busy,
+            Backend::RustCraft => state.native.busy,
+        };
+        let connected = state.opencode.connected;
+        let connection_status = state.opencode.status.clone();
+        let server_url = state.opencode.server_url.clone();
+        let permission = state.permission.as_ref().map(PendingPermission::card);
+        let permission_diff: Vec<crate::chat::DiffLine> = match state.permission.as_ref() {
+            Some(PendingPermission::Edit { diff, .. }) => crate::chat::diff_lines(diff),
+            _ => Vec::new(),
+        };
+        let native_ready = self.native_engine.borrow().is_some();
+        let ready = state.ready(native_ready);
+        let agent_status = match state.backend {
+            Backend::OpenCode => state.opencode.status.clone(),
+            Backend::RustCraft if native_ready => "RustCraft AI ready".to_string(),
+            Backend::RustCraft => "No AI model provider configured".to_string(),
+        };
+        drop(state);
+
+        self.update_ui(move |ui| {
+            ui.set_chat(ModelRc::new(VecModel::from(entries)));
+            ui.set_chat_backends(ModelRc::new(VecModel::from(backends)));
+            ui.set_chat_models(ModelRc::new(VecModel::from(models)));
+            ui.set_chat_model(model_index);
+            ui.set_chat_backend(backend_index);
+            ui.set_chat_activity(ModelRc::new(VecModel::from(activity)));
+            ui.set_chat_busy(busy);
+            ui.set_agent_ready(ready);
+            ui.set_agent_status(agent_status.into());
+            ui.set_opencode_connected(connected);
+            ui.set_opencode_status(connection_status.into());
+            ui.set_opencode_url(server_url.into());
+            let diff: Vec<UiDiffLine> = permission_diff
+                .iter()
+                .map(|line| UiDiffLine {
+                    text: line.text.clone().into(),
+                    kind: line.kind,
+                })
+                .collect();
+            ui.set_chat_permission_diff(ModelRc::new(VecModel::from(diff)));
+            match permission {
+                Some((title, detail)) => {
+                    ui.set_chat_permission_visible(true);
+                    ui.set_chat_permission_title(title.into());
+                    ui.set_chat_permission_detail(detail.into());
+                }
+                None => ui.set_chat_permission_visible(false),
+            }
+        });
+    }
+
+    /// Persist the selected backend and OpenCode URL.
+    fn persist_chat_settings(&self) {
+        let (backend, url) = {
+            let state = self.chat.borrow();
+            (state.backend, state.opencode.server_url.clone())
+        };
+        let mut config = self.config.borrow_mut();
+        config.agent.preferred_backend = match backend {
+            Backend::OpenCode => ConfigChatBackend::OpenCode,
+            Backend::RustCraft => ConfigChatBackend::RustCraft,
+        };
+        config.agent.opencode_url = Some(url);
+        if let Some(path) = &self.config_path {
+            let _ = config.save(path);
+        }
+    }
+
+    fn set_opencode_url(&self, url: String) {
+        self.chat.borrow_mut().opencode.server_url = url.trim().to_string();
+    }
+
+    fn select_backend(&self, index: i32) {
+        self.chat.borrow_mut().backend = Backend::from_index(index);
+        self.persist_chat_settings();
+        self.refresh_chat_ui();
+    }
+
+    fn select_backend_by_name(&self, name: &str) {
+        if let Some(index) = Backend::ALL
+            .iter()
+            .position(|backend| backend.label() == name)
+        {
+            self.select_backend(index as i32);
+        }
+    }
+
+    fn select_chat_model_by_label(&self, label: &str) {
+        let index = self
+            .chat
+            .borrow()
+            .model_labels()
+            .iter()
+            .position(|candidate| candidate == label);
+        if let Some(index) = index {
+            self.select_chat_model(index as i32);
+        }
+    }
+
+    /// Mirror the configured RustCraft providers into the chat model list.
+    fn sync_native_models(&self) {
+        let (models, selected) = {
+            let config = self.config.borrow();
+            let mut models = Vec::new();
+            if let Some(default) = &config.agent.default_model {
+                models.push(default.clone());
+            }
+            for provider in &config.agent.providers {
+                for model in &provider.models {
+                    let id = format!("{}/{}", provider.id, model);
+                    if !models.contains(&id) {
+                        models.push(id);
+                    }
+                }
+            }
+            (models, config.agent.default_model.clone())
+        };
+        let mut state = self.chat.borrow_mut();
+        state.native_models = models;
+        state.native_model = selected;
+    }
+
+    fn select_chat_model(&self, index: i32) {
+        let backend = self.chat.borrow().backend;
+        match backend {
+            Backend::RustCraft => {
+                let selected = {
+                    let mut state = self.chat.borrow_mut();
+                    let selected = state.native_models.get(index.max(0) as usize).cloned();
+                    if selected.is_some() {
+                        state.native_model = selected.clone();
+                    }
+                    selected
+                };
+                if let Some(selected) = selected {
+                    {
+                        let mut config = self.config.borrow_mut();
+                        config.agent.default_model = Some(selected);
+                        if let Some(path) = &self.config_path {
+                            let _ = config.save(path);
+                        }
+                    }
+                    self.setup_native_agent();
+                }
+                self.refresh_chat_ui();
+            }
+            Backend::OpenCode => {
+                let (model, session, url) = {
+                    let mut state = self.chat.borrow_mut();
+                    let model = state.select_model(index);
+                    (
+                        model,
+                        state.opencode.session.clone(),
+                        state.opencode.server_url.clone(),
+                    )
+                };
+                if let (Some(model), Some(session), Some(root)) =
+                    (model, session, self.project_root())
+                {
+                    let client = OpenCodeClient::new(url).with_location(root);
+                    let sender = self.chat_events.clone();
+                    self.runtime.spawn(async move {
+                        if let Err(err) = client.set_model(&session, &model).await {
+                            let _ = sender.send(ChatEvent::Error(format!(
+                                "Cannot select the OpenCode model: {err}"
+                            )));
+                        }
+                    });
+                }
+                self.refresh_chat_ui();
+            }
+        }
+    }
+
+    /// Connect to the configured OpenCode server and keep the event stream
+    /// open. Reconnecting aborts the previous stream.
+    fn connect_opencode(&self) {
+        let Some(root) = self.project_root() else {
+            return;
+        };
+        self.persist_chat_settings();
+        if let Some(task) = self.opencode_task.borrow_mut().take() {
+            task.abort();
+        }
+        let (url, sender) = {
+            let state = self.chat.borrow();
+            (state.opencode.server_url.clone(), self.chat_events.clone())
+        };
+        let client = OpenCodeClient::new(url).with_location(root);
+        let task = self.runtime.spawn(async move {
+            let _ = sender.send(ChatEvent::Connection {
+                connected: false,
+                status: "Connecting to OpenCode…".into(),
+            });
+            match client.info().await {
+                Ok(info) => {
+                    let _ = sender.send(ChatEvent::Connection {
+                        connected: true,
+                        status: format!("OpenCode {} connected", info.version),
+                    });
+                    match client.models().await {
+                        Ok(models) => {
+                            let _ = sender.send(ChatEvent::Models(models));
+                        }
+                        Err(err) => {
+                            let _ = sender.send(ChatEvent::Error(format!(
+                                "Cannot load OpenCode models: {err}"
+                            )));
+                        }
+                    }
+                    // Surface a permission that was already pending when we connected.
+                    if let Ok(pending) = client.pending_permissions().await {
+                        if let Some(request) = pending.into_iter().next() {
+                            let _ = sender.send(ChatEvent::Permission(Some(
+                                PendingPermission::OpenCode(request),
+                            )));
+                        }
+                    }
+                    match client.subscribe_events().await {
+                        Ok(mut events) => {
+                            while let Some(event) = events.recv().await {
+                                // Once a turn is idle, replace the streamed view
+                                // with the canonical history (dedupes deltas and
+                                // recovers chunks lost while disconnected).
+                                if let OpenCodeEvent::Idle { session_id } = &event {
+                                    if let Ok(messages) = client.messages(session_id).await {
+                                        let entries = messages
+                                            .iter()
+                                            .flat_map(|message| message.chat_items())
+                                            .map(ChatEntry::from_item)
+                                            .collect();
+                                        let _ = sender.send(ChatEvent::Replace {
+                                            session_id: session_id.clone(),
+                                            entries,
+                                        });
+                                    }
+                                }
+                                if let Some(chat) = opencode_event_to_chat(event) {
+                                    let _ = sender.send(chat);
+                                }
+                            }
+                            let _ = sender.send(ChatEvent::Connection {
+                                connected: false,
+                                status: "OpenCode disconnected".into(),
+                            });
+                        }
+                        Err(err) => {
+                            let _ = sender.send(ChatEvent::Connection {
+                                connected: false,
+                                status: format!("OpenCode events unavailable: {err}"),
+                            });
+                        }
+                    }
+                }
+                Err(err) => {
+                    let _ = sender.send(ChatEvent::Connection {
+                        connected: false,
+                        status: format!("OpenCode unavailable: {err}"),
+                    });
+                }
+            }
+        });
+        *self.opencode_task.borrow_mut() = Some(task);
+    }
+
+    fn send_chat(&self, text: String) {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let backend = self.chat.borrow().backend;
+        match backend {
+            Backend::OpenCode => self.send_opencode(text),
+            Backend::RustCraft => self.send_native(text),
+        }
+    }
+
+    /// Send a message to OpenCode, creating the conversation on first use.
+    fn send_opencode(&self, text: String) {
+        let Some(root) = self.project_root() else {
+            self.set_status("Open a project before using the AI assistant");
+            return;
+        };
+        let (url, session, model) = {
+            let state = self.chat.borrow();
+            (
+                state.opencode.server_url.clone(),
+                state.opencode.session.clone(),
+                state.opencode.model.clone(),
+            )
+        };
+        {
+            let mut state = self.chat.borrow_mut();
+            state
+                .opencode_entries
+                .push(ChatEntry::new(ROLE_USER, text.clone()));
+            state.opencode.busy = true;
+        }
+        self.refresh_chat_ui();
+
+        let client = OpenCodeClient::new(url).with_location(root);
+        let sender = self.chat_events.clone();
+        let title: String = text.chars().take(60).collect();
+        self.runtime.spawn(async move {
+            let (session, created) = match session {
+                Some(id) => (id, false),
+                None => match client.create_session(Some(&title), model.as_ref()).await {
+                    Ok(info) => {
+                        let _ = sender.send(ChatEvent::Session {
+                            id: info.id.clone(),
+                        });
+                        (info.id, true)
+                    }
+                    Err(err) => {
+                        let _ = sender.send(ChatEvent::Error(format!(
+                            "Cannot create an OpenCode conversation: {err}"
+                        )));
+                        return;
+                    }
+                },
+            };
+            if !created {
+                if let Some(model) = &model {
+                    if let Err(err) = client.set_model(&session, model).await {
+                        let _ = sender.send(ChatEvent::Error(format!(
+                            "Cannot select the OpenCode model: {err}"
+                        )));
+                    }
+                }
+            }
+            match client.prompt(&session, &text).await {
+                Ok(()) => {
+                    let _ = sender.send(ChatEvent::Busy {
+                        session_id: session,
+                        busy: true,
+                    });
+                }
+                Err(err) => {
+                    let _ = sender.send(ChatEvent::Error(format!(
+                        "OpenCode did not accept the message: {err}"
+                    )));
+                }
+            }
+        });
+    }
+
+    /// Send a message through the built-in RustCraft agent.
+    fn send_native(&self, text: String) {
+        let Some(engine) = self.native_engine.borrow().clone() else {
+            self.set_status("Configure a model provider to use RustCraft AI");
+            return;
+        };
+        let history = self.chat.borrow_mut().take_native_history();
+        {
+            let mut state = self.chat.borrow_mut();
+            state
+                .rustcraft_entries
+                .push(ChatEntry::new(ROLE_USER, text.clone()));
+            state.native.busy = true;
+        }
+        self.refresh_chat_ui();
+
+        let sender = self.chat_events.clone();
+        self.runtime.spawn(async move {
+            let mut history = history;
+            let result = engine.run(AgentMode::Code, &mut history, &text).await;
+            let _ = sender.send(ChatEvent::NativeHistory(history));
+            match result {
+                Ok(reply) => {
+                    let _ = sender.send(ChatEvent::NativeReply(reply.content));
+                }
+                Err(err) => {
+                    let _ = sender.send(ChatEvent::Error(format!("RustCraft AI: {err}")));
+                }
+            }
+            let _ = sender.send(ChatEvent::NativeDone);
+        });
+    }
+
+    fn stop_chat(&self) {
+        let (backend, session, url) = {
+            let state = self.chat.borrow();
+            (
+                state.backend,
+                state.opencode.session.clone(),
+                state.opencode.server_url.clone(),
+            )
+        };
+        match backend {
+            Backend::OpenCode => {
+                if let (Some(session), Some(root)) = (session, self.project_root()) {
+                    let client = OpenCodeClient::new(url).with_location(root);
+                    let sender = self.chat_events.clone();
+                    self.runtime.spawn(async move {
+                        match client.interrupt(&session).await {
+                            Ok(()) => {
+                                let _ = sender.send(ChatEvent::Busy {
+                                    session_id: session,
+                                    busy: false,
+                                });
+                            }
+                            Err(err) => {
+                                let _ = sender
+                                    .send(ChatEvent::Error(format!("Cannot stop OpenCode: {err}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Backend::RustCraft => {
+                self.set_status("The RustCraft agent stops after its current step")
+            }
+        }
+    }
+
+    /// Answer the pending permission card (0 = reject, 1 = allow once,
+    /// 2 = always allow).
+    fn resolve_chat_permission(&self, choice: i32) {
+        let Some(pending) = self.chat.borrow_mut().permission.take() else {
+            return;
+        };
+        match pending {
+            PendingPermission::OpenCode(request) => {
+                let decision = match choice {
+                    0 => PermissionDecision::Reject,
+                    2 => PermissionDecision::Always,
+                    _ => PermissionDecision::Once,
+                };
+                if let Some(root) = self.project_root() {
+                    let url = self.chat.borrow().opencode.server_url.clone();
+                    let client = OpenCodeClient::new(url).with_location(root);
+                    let sender = self.chat_events.clone();
+                    self.runtime.spawn(async move {
+                        if let Err(err) = client
+                            .reply_permission(&request.session_id, &request.id, decision)
+                            .await
+                        {
+                            let _ = sender.send(ChatEvent::Error(format!(
+                                "Cannot answer the OpenCode permission request: {err}"
+                            )));
+                        }
+                    });
+                }
+            }
+            PendingPermission::Native { request_id, .. } => {
+                if let Some(broker) = self.permission_broker.borrow().as_ref() {
+                    broker.resolve(request_id, choice != 0);
+                }
+            }
+            PendingPermission::Edit { proposal_id, .. } => {
+                if let Some(broker) = self.proposal_broker.borrow().as_ref() {
+                    broker.resolve(proposal_id, choice != 0);
+                }
+            }
+        }
+        self.chat.borrow_mut().advance_permission();
+        self.refresh_chat_ui();
+    }
+
+    /// Start a fresh conversation for the active backend.
+    fn new_chat(&self) {
+        let backend = self.chat.borrow().backend;
+        {
+            let mut state = self.chat.borrow_mut();
+            state.permission = None;
+            state.pending_permissions.clear();
+            match backend {
+                Backend::OpenCode => {
+                    state.opencode_entries.clear();
+                    state.opencode.session = None;
+                    state.opencode.busy = false;
+                }
+                Backend::RustCraft => {
+                    state.rustcraft_entries.clear();
+                    state.native.history.clear();
+                    state.native.busy = false;
+                }
+            }
+        }
+        self.refresh_chat_ui();
+    }
+
+    /// Build the built-in agent for the current project and forward its IDE
+    /// events to the chat panel.
+    fn setup_native_agent(&self) {
+        let Some(root) = self.project_root() else {
+            return;
+        };
+        let provider = {
+            let config = self.config.borrow();
+            native_provider(&config)
+        };
+        let Some(provider) = provider else {
+            *self.native_engine.borrow_mut() = None;
+            self.refresh_chat_ui();
+            return;
+        };
+        let permissions = self
+            .permissions
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| Arc::new(PermissionManager::new(&root)));
+        let (events, mut receiver) = broadcast::channel(64);
+        let broker = Arc::new(PermissionBroker::default());
+        let proposals = Arc::new(ProposalBroker::default());
+        let mut registry = ToolRegistry::new();
+        register_default_tools(&mut registry);
+        let engine = AgentEngine::new(
+            Arc::new(provider),
+            Arc::new(registry),
+            permissions,
+            broker.clone(),
+            events,
+            root,
+        )
+        .with_proposals(proposals.clone())
+        .with_project_context(self.project_context());
+        *self.native_engine.borrow_mut() = Some(Arc::new(engine));
+        *self.permission_broker.borrow_mut() = Some(broker);
+        *self.proposal_broker.borrow_mut() = Some(proposals);
+
+        let sender = self.chat_events.clone();
+        self.runtime.spawn(async move {
+            while let Ok(event) = receiver.recv().await {
+                match event {
+                    IdeEvent::AgentActivity(activity) => {
+                        let _ = sender.send(ChatEvent::Activity {
+                            session_id: String::new(),
+                            line: format!("{} {}", activity.kind.label(), activity.summary),
+                        });
+                    }
+                    IdeEvent::PermissionRequested {
+                        request_id,
+                        capability,
+                        summary,
+                        ..
+                    } => {
+                        let _ =
+                            sender.send(ChatEvent::Permission(Some(PendingPermission::Native {
+                                request_id,
+                                title: format!("Allow {}?", capability.label()),
+                                detail: summary,
+                            })));
+                    }
+                    IdeEvent::FileEditProposed {
+                        proposal_id, files, ..
+                    } => {
+                        let diff = files
+                            .iter()
+                            .map(|file| file.diff())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let title = match files.as_slice() {
+                            [file] => format!("Apply changes to {}?", file.path.display()),
+                            files => format!("Apply changes to {} files?", files.len()),
+                        };
+                        let _ = sender.send(ChatEvent::Permission(Some(PendingPermission::Edit {
+                            proposal_id,
+                            title,
+                            diff,
+                        })));
+                    }
+                    _ => {}
+                }
+            }
+        });
+        self.refresh_chat_ui();
     }
 
     fn bottom_tab_selected(&self, index: i32) {
@@ -2376,7 +3200,11 @@ impl Inner {
 }
 
 /// Whether a diagnostic file path refers to the active document.
-fn problem_matches_path(problem_file: &str, active_path: &Path, project_root: Option<&Path>) -> bool {
+fn problem_matches_path(
+    problem_file: &str,
+    active_path: &Path,
+    project_root: Option<&Path>,
+) -> bool {
     if problem_file.is_empty() {
         return false;
     }
@@ -2391,7 +3219,10 @@ fn problem_matches_path(problem_file: &str, active_path: &Path, project_root: Op
     if resolved == active_path {
         return true;
     }
-    match (std::fs::canonicalize(&resolved), std::fs::canonicalize(active_path)) {
+    match (
+        std::fs::canonicalize(&resolved),
+        std::fs::canonicalize(active_path),
+    ) {
         (Ok(a), Ok(b)) => a == b,
         _ => {
             let normalize = |path: &Path| path.to_string_lossy().replace('\\', "/").to_lowercase();
@@ -2528,12 +3359,7 @@ fn apply_git_unavailable(ui: &App) {
 }
 
 /// Push a snapshot of streaming Cargo results to the UI thread.
-fn push_snapshot(
-    ui: &Weak<App>,
-    output: &str,
-    problems: &[DiagnosticItem],
-    tests: &str,
-) {
+fn push_snapshot(ui: &Weak<App>, output: &str, problems: &[DiagnosticItem], tests: &str) {
     let output = output.to_string();
     let problems = problems.to_vec();
     let tests = tests.to_string();
@@ -2651,7 +3477,10 @@ fn file_key(path: &Path, root: &Path) -> String {
         .unwrap_or_else(|_| path.to_string_lossy().into_owned())
 }
 
-fn diagnostics_to_items(diagnostics: &[rustcraft_lsp::Diagnostic], file: &str) -> Vec<DiagnosticItem> {
+fn diagnostics_to_items(
+    diagnostics: &[rustcraft_lsp::Diagnostic],
+    file: &str,
+) -> Vec<DiagnosticItem> {
     diagnostics
         .iter()
         .map(|diagnostic| DiagnosticItem {
@@ -2663,12 +3492,7 @@ fn diagnostics_to_items(diagnostics: &[rustcraft_lsp::Diagnostic], file: &str) -
                 Some(2) => 1,
                 _ => 2,
             },
-            message: diagnostic
-                .message
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .into(),
+            message: diagnostic.message.lines().next().unwrap_or_default().into(),
         })
         .collect()
 }
@@ -2849,4 +3673,82 @@ fn terminal_key_bytes(key: TerminalKey, text: &str, control: bool) -> Option<Str
         TerminalKey::Char => unreachable!(),
     };
     Some(sequence.to_string())
+}
+
+/// Build the native model provider from the RustCraft configuration.
+///
+/// `default_model` is `provider_id/model_id`; the provider entry supplies the
+/// OpenAI-compatible endpoint and the environment variable holding its key.
+fn native_provider(config: &RustCraftConfig) -> Option<OpenAiCompatibleProvider> {
+    let default_model = config.agent.default_model.as_deref()?;
+    let (provider_id, model) = default_model.split_once('/')?;
+    let provider = config
+        .agent
+        .providers
+        .iter()
+        .find(|provider| provider.id == provider_id)?;
+    Some(OpenAiCompatibleProvider::from_config(provider, model))
+}
+
+/// Map an OpenCode server event onto a chat event.
+fn opencode_event_to_chat(event: OpenCodeEvent) -> Option<ChatEvent> {
+    fn activity(icon: &str, tool: &str, detail: &str) -> String {
+        let detail = detail.trim();
+        if detail.is_empty() {
+            format!("{icon} {tool}")
+        } else {
+            format!("{icon} {tool} - {detail}")
+        }
+    }
+    match event {
+        OpenCodeEvent::TextDelta { session_id, delta } => {
+            Some(ChatEvent::Delta { session_id, delta })
+        }
+        OpenCodeEvent::ToolCalled {
+            session_id,
+            tool,
+            detail,
+        } => Some(ChatEvent::Activity {
+            session_id,
+            line: activity("?", &tool, &detail),
+        }),
+        OpenCodeEvent::ToolSucceeded {
+            session_id,
+            tool,
+            detail,
+        } => Some(ChatEvent::Activity {
+            session_id,
+            line: activity("?", &tool, &detail),
+        }),
+        OpenCodeEvent::ToolFailed {
+            session_id,
+            tool,
+            detail,
+        } => Some(ChatEvent::Activity {
+            session_id,
+            line: activity("?", &tool, &detail),
+        }),
+        OpenCodeEvent::PermissionAsked(request) => Some(ChatEvent::Permission(Some(
+            PendingPermission::OpenCode(request),
+        ))),
+        OpenCodeEvent::PermissionReplied {
+            session_id,
+            request_id,
+        } => Some(ChatEvent::PermissionReplied {
+            session_id,
+            request_id,
+        }),
+        OpenCodeEvent::ExecutionStarted { session_id } => Some(ChatEvent::Busy {
+            session_id,
+            busy: true,
+        }),
+        OpenCodeEvent::ExecutionSucceeded { session_id } | OpenCodeEvent::Idle { session_id } => {
+            Some(ChatEvent::Busy {
+                session_id,
+                busy: false,
+            })
+        }
+        OpenCodeEvent::ExecutionFailed { error, .. } => Some(ChatEvent::Error(error)),
+        OpenCodeEvent::Connected | OpenCodeEvent::Unknown => None,
+    }
 }

@@ -47,10 +47,10 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 
 ✅ Agent engine with Ask / Plan / Code / Build / Debug / Review modes (mode tool policies, provider-independent model loop, permission broker)  
 
-- [ ] Project context, multi-file edits, diff preview and approval flow
+✅ Project context, multi-file edits, diff preview and approval flow  
 - [ ] Provider-independent model manager: OpenAI-compatible adapter, OpenRouter, Groq, Gemini, Ollama and local servers
 - [ ] Model selector, API key management (env var / OS keychain), connection testing
-- [ ] Permission requests and Agent Activity panel
+✅ Permission requests and Agent Activity panel  
 - [ ] Mark agent-generated changes clearly in the Git panel for review
 
 ## Phase 7 - External agents: MCP server and CLI (planned)

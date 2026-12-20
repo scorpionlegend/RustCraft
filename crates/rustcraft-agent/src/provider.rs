@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     AgentError,
-    chat::{ChatMessage, ChatRequest, ModelResponse, Role, ToolCall},
+    chat::{ChatRequest, ModelResponse, Role, ToolCall},
 };
 
 /// Boxed future returned by providers.

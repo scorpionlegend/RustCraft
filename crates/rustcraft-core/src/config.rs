@@ -50,6 +50,32 @@ pub struct AgentConfig {
     /// Configured providers. Credentials are referenced, never embedded.
     #[serde(default)]
     pub providers: Vec<ProviderConfig>,
+    /// Base URL of the OpenCode server used by the OpenCode AI backend.
+    #[serde(default)]
+    pub opencode_url: Option<String>,
+    /// AI backend selected in the assistant.
+    #[serde(default)]
+    pub preferred_backend: ChatBackend,
+}
+
+/// Which AI backend the assistant talks to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatBackend {
+    /// RustCraft's built-in agent and model providers.
+    #[default]
+    RustCraft,
+    /// An external OpenCode server working on the same project.
+    OpenCode,
+}
+
+impl ChatBackend {
+    pub fn label(self) -> &'static str {
+        match self {
+            ChatBackend::RustCraft => "RustCraft",
+            ChatBackend::OpenCode => "OpenCode",
+        }
+    }
 }
 
 /// A configured model provider.

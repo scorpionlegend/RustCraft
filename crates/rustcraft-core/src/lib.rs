@@ -6,6 +6,7 @@
 //! tool interfaces and user configuration.
 
 pub mod config;
+pub mod edits;
 pub mod error;
 pub mod events;
 pub mod permissions;

@@ -4,6 +4,7 @@
 
 slint::include_modules!();
 
+mod chat;
 mod controller;
 mod documents;
 mod tree_view;
