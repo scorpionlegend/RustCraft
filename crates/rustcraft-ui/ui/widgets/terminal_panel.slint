@@ -135,4 +135,6 @@ export component TerminalPanel inherits Rectangle {
             (self.height - 16px) / root.line-height
         );
     }
+
+    init => { focus.focus(); }
 }

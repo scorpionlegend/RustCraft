@@ -86,6 +86,7 @@ impl AppController {
             terminal_generation: RefCell::new(0),
             terminal_size: RefCell::new((100, 28)),
             terminal_timer: RefCell::new(None),
+            terminal_exited: std::cell::Cell::new(false),
         });
         inner.initialize();
         wire(&inner);
@@ -117,6 +118,7 @@ struct Inner {
     terminal_generation: RefCell<u64>,
     terminal_size: RefCell<(u16, u16)>,
     terminal_timer: RefCell<Option<slint::Timer>>,
+    terminal_exited: std::cell::Cell<bool>,
 }
 
 /// Language server plus the channel feeding its diagnostics worker.
@@ -2174,6 +2176,7 @@ impl Inner {
             ],
             4 => vec![
                 item("Terminal", "", "terminal", true),
+                item("Restart Terminal", "", "restart-terminal", true),
                 item("Git", "", "git", has_project),
                 item("Toolchains…", "", "toolchains", true),
                 item("Generate Documentation", "", "generate-docs", has_project),
@@ -2254,6 +2257,13 @@ impl Inner {
                 });
                 self.ensure_terminal();
             }
+            "restart-terminal" => {
+                self.update_ui(|ui| {
+                    ui.set_bottom_visible(true);
+                    ui.set_bottom_tab(4);
+                });
+                self.restart_terminal();
+            }
             "about" => self.set_status(
                 "RustCraft 0.1.0 - Rust IDE with first-class AI agent integration",
             ),
@@ -2284,6 +2294,7 @@ impl Inner {
         if self.terminal.borrow().is_some() {
             return;
         }
+        self.terminal_exited.set(false);
         let cwd = self
             .project
             .borrow()
@@ -2300,20 +2311,34 @@ impl Inner {
         }
     }
 
+    /// Throw the terminal away and start a fresh shell.
+    fn restart_terminal(&self) {
+        *self.terminal.borrow_mut() = None;
+        *self.terminal_generation.borrow_mut() = 0;
+        self.ensure_terminal();
+    }
+
     /// Copy new terminal output to the UI when the screen changed.
     fn poll_terminal(&self) {
-        let snapshot = {
-            let terminal = self.terminal.borrow();
-            let Some(session) = terminal.as_ref() else {
-                return;
-            };
-            let generation = session.generation();
-            if generation == *self.terminal_generation.borrow() {
-                return;
-            }
-            *self.terminal_generation.borrow_mut() = generation;
-            session.snapshot()
+        let mut terminal = self.terminal.borrow_mut();
+        let Some(session) = terminal.as_mut() else {
+            return;
         };
+        if !session.is_running() {
+            if !self.terminal_exited.get() {
+                self.terminal_exited.set(true);
+                drop(terminal);
+                self.set_status("Terminal shell exited - use Tools > Restart Terminal");
+            }
+            return;
+        }
+        let generation = session.generation();
+        if generation == *self.terminal_generation.borrow() {
+            return;
+        }
+        *self.terminal_generation.borrow_mut() = generation;
+        let snapshot = session.snapshot();
+        drop(terminal);
         if let Some(ui) = self.ui.upgrade() {
             apply_terminal_snapshot(&ui, &snapshot);
         }
