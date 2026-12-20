@@ -16,7 +16,10 @@ use std::{
 use serde_json::Value;
 use tokio::sync::broadcast;
 
-use crate::{events::IdeEvent, permissions::PermissionManager};
+use crate::{
+    events::IdeEvent,
+    permissions::{Capability, PermissionManager},
+};
 
 /// Boxed future used by the object-safe tool trait.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -78,6 +81,8 @@ pub enum ToolError {
     InvalidInput(String),
     #[error("permission denied: {0}")]
     Denied(String),
+    #[error("approval required for {capability}")]
+    ApprovalRequired { capability: Capability },
     #[error("tool failed: {0}")]
     Failed(String),
 }
@@ -89,7 +94,7 @@ impl From<crate::error::CoreError> for ToolError {
                 ToolError::Denied(format!("{capability} is denied"))
             }
             crate::error::CoreError::ApprovalRequired { capability } => {
-                ToolError::Denied(format!("{capability} requires approval"))
+                ToolError::ApprovalRequired { capability }
             }
             other => ToolError::Failed(other.to_string()),
         }
@@ -108,6 +113,11 @@ pub trait IdeTool: Send + Sync {
     fn description(&self) -> &str;
     /// JSON schema of the accepted input.
     fn input_schema(&self) -> Value;
+    /// Primary capability this tool exercises (drives agent mode policies).
+    /// `None` means "unknown", which agents may only call in permissive modes.
+    fn capability(&self) -> Option<Capability> {
+        None
+    }
     /// Execute the tool.
     fn call<'a>(
         &'a self,

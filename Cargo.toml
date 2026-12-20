@@ -8,6 +8,7 @@ members = [
     "crates/rustcraft-editor",
     "crates/rustcraft-lsp",
     "crates/rustcraft-terminal",
+    "crates/rustcraft-agent",
     "crates/rustcraft-ui",
     "crates/rustcraft-cli",
 ]
@@ -26,6 +27,7 @@ rustcraft-git = { path = "crates/rustcraft-git" }
 rustcraft-editor = { path = "crates/rustcraft-editor" }
 rustcraft-lsp = { path = "crates/rustcraft-lsp" }
 rustcraft-terminal = { path = "crates/rustcraft-terminal" }
+rustcraft-agent = { path = "crates/rustcraft-agent" }
 
 anyhow = "1"
 directories = "6"

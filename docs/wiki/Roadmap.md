@@ -43,9 +43,10 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 
 ✅ Clippy and rustfmt workflows surfaced in the UI (Clippy toolbar action with diagnostics in Problems, Format, Check Formatting)  
 
-## Phase 6 - AI agent foundation (planned)
+## Phase 6 - AI agent foundation (in progress)
 
-- [ ] Agent engine with Ask / Plan / Code / Build / Debug / Review modes
+✅ Agent engine with Ask / Plan / Code / Build / Debug / Review modes (mode tool policies, provider-independent model loop, permission broker)  
+
 - [ ] Project context, multi-file edits, diff preview and approval flow
 - [ ] Provider-independent model manager: OpenAI-compatible adapter, OpenRouter, Groq, Gemini, Ollama and local servers
 - [ ] Model selector, API key management (env var / OS keychain), connection testing
