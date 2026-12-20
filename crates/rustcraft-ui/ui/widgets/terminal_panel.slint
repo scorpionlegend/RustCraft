@@ -1,0 +1,138 @@
+import { Theme } from "../theme.slint";
+import { TerminalKey, TerminalRunData } from "../types.slint";
+
+// Integrated terminal rendering: styled runs positioned on a monospace grid,
+// a block cursor and key forwarding to the pty.
+export component TerminalPanel inherits Rectangle {
+    in property <[TerminalRunData]> runs;
+    in property <int> cursor-line: 0;
+    in property <int> cursor-column: 0;
+    in property <bool> cursor-visible: true;
+
+    callback terminal-key(TerminalKey, string, bool, bool, bool);
+    callback terminal-resized(float, float);
+
+    background: Theme.bg;
+
+    measure := Text {
+        text: "0000000000";
+        font-family: Theme.mono-font;
+        font-size: 12px;
+        visible: false;
+    }
+    out property <length> char-width: measure.preferred-width / 10;
+    out property <length> line-height: measure.preferred-height;
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return) {
+                root.terminal-key(TerminalKey.Enter, "", event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return EventResult.accept;
+            }
+            if (event.text == Key.Backspace) {
+                root.terminal-key(TerminalKey.Backspace, "", event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return EventResult.accept;
+            }
+            if (event.text == Key.Tab) {
+                root.terminal-key(TerminalKey.Tab, "", event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return EventResult.accept;
+            }
+            if (event.text == Key.Escape) {
+                root.terminal-key(TerminalKey.Escape, "", event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return EventResult.accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.terminal-key(TerminalKey.Up, "", event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return EventResult.accept;
+            }
+            if (event.text == Key.DownArrow) {
+                root.terminal-key(TerminalKey.Down, "", event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return EventResult.accept;
+            }
+            if (event.text == Key.LeftArrow) {
+                root.terminal-key(TerminalKey.Left, "", event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return EventResult.accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.terminal-key(TerminalKey.Right, "", event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return EventResult.accept;
+            }
+            if (event.text == Key.Home) {
+                root.terminal-key(TerminalKey.Home, "", event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return EventResult.accept;
+            }
+            if (event.text == Key.End) {
+                root.terminal-key(TerminalKey.End, "", event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return EventResult.accept;
+            }
+            if (event.text == Key.Delete) {
+                root.terminal-key(TerminalKey.Delete, "", event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return EventResult.accept;
+            }
+            if (event.text == Key.PageUp) {
+                root.terminal-key(TerminalKey.PageUp, "", event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return EventResult.accept;
+            }
+            if (event.text == Key.PageDown) {
+                root.terminal-key(TerminalKey.PageDown, "", event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return EventResult.accept;
+            }
+            if (event.text != "") {
+                root.terminal-key(TerminalKey.Char, event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+
+    TouchArea {
+        clicked => { focus.focus(); }
+    }
+
+    Rectangle {
+        x: 8px;
+        y: 8px;
+        width: parent.width - 16px;
+        height: parent.height - 16px;
+        clip: true;
+
+        for run in root.runs : Rectangle {
+            x: run.column * root.char-width;
+            y: run.line * root.line-height;
+            width: run.columns * root.char-width;
+            height: root.line-height;
+            background: run.background;
+
+            Text {
+                text: run.text;
+                color: run.foreground;
+                font-family: Theme.mono-font;
+                font-size: 12px;
+                font-weight: run.bold ? 700 : 400;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.cursor-visible : Rectangle {
+            x: root.cursor-column * root.char-width;
+            y: root.cursor-line * root.line-height;
+            width: 2px;
+            height: root.line-height;
+            background: Theme.accent;
+        }
+    }
+
+    changed width => {
+        root.terminal-resized(
+            (self.width - 16px) / root.char-width,
+            (self.height - 16px) / root.line-height
+        );
+    }
+
+    changed height => {
+        root.terminal-resized(
+            (self.width - 16px) / root.char-width,
+            (self.height - 16px) / root.line-height
+        );
+    }
+}

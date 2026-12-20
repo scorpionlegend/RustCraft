@@ -77,6 +77,34 @@ export struct ToolchainItem {
     is-active: bool,
 }
 
+export struct TerminalRunData {
+    line: int,
+    column: int,
+    columns: int,
+    text: string,
+    foreground: color,
+    background: color,
+    bold: bool,
+}
+
+// Keys translated by the terminal view into pty input.
+export enum TerminalKey {
+    Char,
+    Enter,
+    Backspace,
+    Tab,
+    Escape,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    Delete,
+    PageUp,
+    PageDown,
+}
+
 // Semantic editing commands produced by the code view and handled in Rust.
 export enum EditorCommand {
     Insert,

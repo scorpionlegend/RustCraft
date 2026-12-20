@@ -39,7 +39,8 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 
 ✅ Build/run/test controls with cancel, streamed output, problems and a structured test results panel  
 
-- [ ] Integrated terminal (ConPTY/pty)
+🟡 Integrated terminal (ConPTY/pty) - implemented (session, VT100 screen, key input, resize, Terminal tab); live pty I/O could not be verified in the headless test environment  
+
 - [ ] Clippy and rustfmt workflows surfaced in the UI
 
 ## Phase 6 - AI agent foundation (planned)

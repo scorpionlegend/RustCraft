@@ -1,10 +1,12 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { DiagnosticItem, GitBranchItem, GitCommitItem, GitFileItem } from "../types.slint";
+import { DiagnosticItem, GitBranchItem, GitCommitItem, GitFileItem, TerminalKey, TerminalRunData } from "../types.slint";
 import { IconButton } from "controls.slint";
 import { GitPanel } from "git_panel.slint";
+import { TerminalPanel } from "terminal_panel.slint";
 
-// Bottom dock: Cargo output, compiler problems, test results and Git.
+// Bottom dock: Cargo output, compiler problems, test results, Git and the
+// integrated terminal.
 export component BottomPanel inherits Rectangle {
     in property <string> output-text: "";
     in property <[DiagnosticItem]> problems;
@@ -12,6 +14,14 @@ export component BottomPanel inherits Rectangle {
     in property <string> test-summary: "";
     in property <bool> test-success: true;
     in-out property <int> active-tab: 0;
+
+    in property <[TerminalRunData]> terminal-runs;
+    in property <int> terminal-cursor-line: 0;
+    in property <int> terminal-cursor-column: 0;
+    in property <bool> terminal-cursor-visible: true;
+
+    callback terminal-key(TerminalKey, string, bool, bool, bool);
+    callback terminal-resized(float, float);
 
     callback tab-selected(int);
     callback problem-activated(string, int, int);
@@ -58,7 +68,7 @@ export component BottomPanel inherits Rectangle {
                 padding-right: 6px;
                 spacing: 0;
 
-                for title[i] in ["Output", "Problems", "Tests", "Git"] : Rectangle {
+                for title[i] in ["Output", "Problems", "Tests", "Git", "Terminal"] : Rectangle {
                     width: 96px;
                     background: i == root.active-tab ? Theme.panel : transparent;
 
@@ -205,6 +215,22 @@ export component BottomPanel inherits Rectangle {
             pull-requested => { root.git-pull(); }
             push-requested => { root.git-push(); }
             checkout-requested(branch) => { root.git-checkout(branch); }
+        }
+
+        // Terminal
+        if root.active-tab == 4 : TerminalPanel {
+            vertical-stretch: 1;
+            runs: root.terminal-runs;
+            cursor-line: root.terminal-cursor-line;
+            cursor-column: root.terminal-cursor-column;
+            cursor-visible: root.terminal-cursor-visible;
+
+            terminal-key(key, text, control, shift, alt) => {
+                root.terminal-key(key, text, control, shift, alt);
+            }
+            terminal-resized(columns, rows) => {
+                root.terminal-resized(columns, rows);
+            }
         }
     }
 

@@ -28,6 +28,7 @@ use rustcraft_core::{
 use rustcraft_editor::{EditorSession, SearchOptions, TokenKind, highlight_rust};
 use rustcraft_git::GitRepo;
 use rustcraft_lsp::{LspClient, LspError};
+use rustcraft_terminal::{TerminalColor, TerminalSession, TerminalSnapshot};
 use rustcraft_project::{
     ARCHIVE_EXTENSION, CreateProjectRequest, EngineArch, ProjectCategory, RustProject,
     create_project, export_project, import_project, scan_file_tree, template_preview, toolchain,
@@ -37,6 +38,7 @@ use crate::{
     App, CategoryInfo, CaretPos, ChatMessage, CodeSpan, CompletionItemData, DiagnosticItem,
     EditorCommand, EditorTab, ExplorerEntry, GitBranchItem, GitCommitItem, GitFileItem,
     MenuItemData, SelectionRect, Theme, ToolchainItem, UnderlineRect,
+    TerminalKey, TerminalRunData,
     documents::{Document, DocumentSet, display_path},
     tree_view::{TreeViewState, visible_entries},
 };
@@ -80,6 +82,10 @@ impl AppController {
             syntax: RefCell::new(syntax),
             theme_path,
             lsp: Arc::new(Mutex::new(None)),
+            terminal: RefCell::new(None),
+            terminal_generation: RefCell::new(0),
+            terminal_size: RefCell::new((100, 28)),
+            terminal_timer: RefCell::new(None),
         });
         inner.initialize();
         wire(&inner);
@@ -107,6 +113,10 @@ struct Inner {
     theme_path: PathBuf,
     /// Shared with async LSP tasks: the running language server, if any.
     lsp: Arc<Mutex<Option<LspHandle>>>,
+    terminal: RefCell<Option<TerminalSession>>,
+    terminal_generation: RefCell<u64>,
+    terminal_size: RefCell<(u16, u16)>,
+    terminal_timer: RefCell<Option<slint::Timer>>,
 }
 
 /// Language server plus the channel feeding its diagnostics worker.
@@ -209,6 +219,14 @@ fn wire(inner: &Rc<Inner>) {
     ui.on_toolchain_build_target_clear_requested(move || this.toolchain_set_build_target(None));
 
     let this = inner.clone();
+    ui.on_terminal_key(move |key, text, control, _shift, _alt| {
+        this.terminal_input(key, text.as_str(), control)
+    });
+
+    let this = inner.clone();
+    ui.on_terminal_resized(move |columns, rows| this.terminal_resized(columns, rows));
+
+    let this = inner.clone();
     ui.on_save_requested(move || this.save_active());
 
     let this = inner.clone();
@@ -243,10 +261,8 @@ fn wire(inner: &Rc<Inner>) {
     let this = inner.clone();
     ui.on_refresh_requested(move || this.rescan_tree());
 
-    let this = inner.clone();
-    ui.on_bottom_tab_selected(move |index| {
-        this.update_ui(|ui| ui.set_bottom_tab(index));
-    });
+        let this = inner.clone();
+        ui.on_bottom_tab_selected(move |index| this.bottom_tab_selected(index));
 
     let this = inner.clone();
     ui.on_bottom_close_requested(move || {
@@ -337,6 +353,20 @@ fn wire(inner: &Rc<Inner>) {
         },
     );
     *inner.watcher_timer.borrow_mut() = Some(timer);
+
+    // Poll the terminal screen for new output (~16 fps while it changes).
+    let weak = Rc::downgrade(inner);
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(60),
+        move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.poll_terminal();
+            }
+        },
+    );
+    *inner.terminal_timer.borrow_mut() = Some(timer);
 }
 
 impl Inner {
@@ -506,6 +536,8 @@ impl Inner {
         *self.entries.borrow_mut() = entries;
         self.tree.borrow_mut().clear();
         self.documents.borrow_mut().clear();
+        *self.terminal.borrow_mut() = None;
+        *self.terminal_generation.borrow_mut() = 0;
 
         self.refresh_tree();
         self.refresh_documents();
@@ -2139,7 +2171,7 @@ impl Inner {
                 item("Stop", "", "stop", running),
             ],
             4 => vec![
-                item("Terminal", "", "terminal", false),
+                item("Terminal", "", "terminal", true),
                 item("Git", "", "git", has_project),
                 item("Toolchains…", "", "toolchains", true),
                 item("Generate Documentation", "", "generate-docs", has_project),
@@ -2213,6 +2245,13 @@ impl Inner {
                 self.refresh_git();
             }
             "toolchains" => self.open_toolchains(),
+            "terminal" => {
+                self.update_ui(|ui| {
+                    ui.set_bottom_visible(true);
+                    ui.set_bottom_tab(4);
+                });
+                self.ensure_terminal();
+            }
             "about" => self.set_status(
                 "RustCraft 0.1.0 - Rust IDE with first-class AI agent integration",
             ),
@@ -2229,6 +2268,78 @@ impl Inner {
     fn set_status(&self, message: &str) {
         let message = message.to_string();
         self.update_ui(move |ui| ui.set_status_message(message.into()));
+    }
+
+    fn bottom_tab_selected(&self, index: i32) {
+        self.update_ui(|ui| ui.set_bottom_tab(index));
+        if index == 4 {
+            self.ensure_terminal();
+        }
+    }
+
+    /// Start the shell on first use (or after a project switch).
+    fn ensure_terminal(&self) {
+        if self.terminal.borrow().is_some() {
+            return;
+        }
+        let cwd = self
+            .project
+            .borrow()
+            .as_ref()
+            .map(|project| project.root().to_path_buf())
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let (cols, rows) = *self.terminal_size.borrow();
+        match TerminalSession::spawn(&cwd, cols, rows) {
+            Ok(session) => {
+                *self.terminal.borrow_mut() = Some(session);
+                self.set_status("Terminal started");
+            }
+            Err(err) => self.set_status(&format!("Terminal unavailable: {err}")),
+        }
+    }
+
+    /// Copy new terminal output to the UI when the screen changed.
+    fn poll_terminal(&self) {
+        let snapshot = {
+            let terminal = self.terminal.borrow();
+            let Some(session) = terminal.as_ref() else {
+                return;
+            };
+            let generation = session.generation();
+            if generation == *self.terminal_generation.borrow() {
+                return;
+            }
+            *self.terminal_generation.borrow_mut() = generation;
+            session.snapshot()
+        };
+        if let Some(ui) = self.ui.upgrade() {
+            apply_terminal_snapshot(&ui, &snapshot);
+        }
+    }
+
+    fn terminal_input(&self, key: TerminalKey, text: &str, control: bool) {
+        let Some(data) = terminal_key_bytes(key, text, control) else {
+            return;
+        };
+        self.ensure_terminal();
+        if let Some(session) = self.terminal.borrow().as_ref() {
+            let _ = session.write(data.as_bytes());
+        }
+    }
+
+    fn terminal_resized(&self, columns: f32, rows: f32) {
+        if columns < 1.0 || rows < 1.0 {
+            return;
+        }
+        let cols = (columns as u16).clamp(20, 500);
+        let rows = (rows as u16).clamp(5, 200);
+        if *self.terminal_size.borrow() == (cols, rows) {
+            return;
+        }
+        *self.terminal_size.borrow_mut() = (cols, rows);
+        if let Some(session) = self.terminal.borrow().as_ref() {
+            let _ = session.resize(cols, rows);
+        }
     }
 }
 
@@ -2604,4 +2715,106 @@ fn apply_toolchain_report(
         .collect();
     ui.set_toolchain_targets(ModelRc::new(VecModel::from(targets)));
     ui.set_toolchain_build_target_input(project_target.into());
+}
+
+/// Push a terminal screen snapshot into the UI.
+fn apply_terminal_snapshot(ui: &App, snapshot: &TerminalSnapshot) {
+    let mut runs: Vec<TerminalRunData> = Vec::new();
+    for (line_index, line) in snapshot.lines.iter().enumerate() {
+        for run in &line.runs {
+            runs.push(TerminalRunData {
+                line: line_index as i32,
+                column: run.column as i32,
+                columns: run.columns as i32,
+                text: run.text.as_str().into(),
+                foreground: terminal_color(run.foreground, false),
+                background: terminal_color(run.background, true),
+                bold: run.bold,
+            });
+        }
+    }
+    ui.set_terminal_runs(ModelRc::new(VecModel::from(runs)));
+    ui.set_terminal_cursor_line(snapshot.cursor_row as i32);
+    ui.set_terminal_cursor_column(snapshot.cursor_col as i32);
+    ui.set_terminal_cursor_visible(snapshot.cursor_visible);
+}
+
+/// Map a terminal color to a Slint color using the xterm 256 palette.
+fn terminal_color(color: TerminalColor, background: bool) -> slint::Color {
+    let (r, g, b) = match color {
+        TerminalColor::Default => {
+            if background {
+                (0x1b, 0x1c, 0x20)
+            } else {
+                (0xd7, 0xda, 0xe0)
+            }
+        }
+        TerminalColor::Rgb(r, g, b) => (r, g, b),
+        TerminalColor::Indexed(index) => indexed_color(index),
+    };
+    slint::Color::from_rgb_u8(r, g, b)
+}
+
+fn indexed_color(index: u8) -> (u8, u8, u8) {
+    const BASE: [(u8, u8, u8); 16] = [
+        (12, 12, 12),
+        (197, 15, 31),
+        (19, 161, 14),
+        (193, 156, 0),
+        (0, 55, 218),
+        (136, 23, 152),
+        (58, 150, 221),
+        (204, 204, 204),
+        (118, 118, 118),
+        (231, 72, 86),
+        (22, 198, 12),
+        (249, 241, 165),
+        (59, 120, 255),
+        (180, 0, 158),
+        (97, 214, 214),
+        (242, 242, 242),
+    ];
+    match index {
+        0..=15 => BASE[index as usize],
+        16..=231 => {
+            let value = index - 16;
+            let level = |v: u8| if v == 0 { 0 } else { 55 + v * 40 };
+            (level(value / 36), level((value % 36) / 6), level(value % 6))
+        }
+        _ => {
+            let grey = 8 + (index - 232) * 10;
+            (grey, grey, grey)
+        }
+    }
+}
+
+/// Translate a semantic key into the byte sequence a pty expects.
+fn terminal_key_bytes(key: TerminalKey, text: &str, control: bool) -> Option<String> {
+    if key == TerminalKey::Char {
+        if control && text.chars().count() == 1 {
+            let ch = text.chars().next()?;
+            if ch.is_ascii_alphabetic() {
+                let byte = (ch.to_ascii_uppercase() as u8) - b'@';
+                return Some(char::from(byte).to_string());
+            }
+        }
+        return Some(text.to_string());
+    }
+    let sequence = match key {
+        TerminalKey::Enter => "\r",
+        TerminalKey::Backspace => "\u{7f}",
+        TerminalKey::Tab => "\t",
+        TerminalKey::Escape => "\u{1b}",
+        TerminalKey::Up => "\u{1b}[A",
+        TerminalKey::Down => "\u{1b}[B",
+        TerminalKey::Right => "\u{1b}[C",
+        TerminalKey::Left => "\u{1b}[D",
+        TerminalKey::Home => "\u{1b}[H",
+        TerminalKey::End => "\u{1b}[F",
+        TerminalKey::Delete => "\u{1b}[3~",
+        TerminalKey::PageUp => "\u{1b}[5~",
+        TerminalKey::PageDown => "\u{1b}[6~",
+        TerminalKey::Char => unreachable!(),
+    };
+    Some(sequence.to_string())
 }

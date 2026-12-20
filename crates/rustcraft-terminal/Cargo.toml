@@ -1,0 +1,12 @@
+[package]
+name = "rustcraft-terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Integrated terminal for RustCraft: ConPTY/pty session with VT100 screen emulation"
+
+[dependencies]
+portable-pty = "0.9"
+thiserror.workspace = true
+vt100 = "0.18"

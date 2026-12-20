@@ -27,6 +27,8 @@ crates/
   rustcraft-cargo     Cargo commands, streamed output, structured diagnostics
   rustcraft-git       Git status, diffs, staging, commits, branches, history
   rustcraft-editor    rope text buffer, undo/redo, caret/selection, Rust tokenizer, search
+  rustcraft-lsp       language server client for rust-analyzer (sync, diagnostics, completion, navigation)
+  rustcraft-terminal  integrated terminal (ConPTY/pty) with VT100 screen emulation
   rustcraft-ui        Slint desktop UI (binary: rustcraft)
   rustcraft-cli       headless CLI for humans and external agents
 docs/

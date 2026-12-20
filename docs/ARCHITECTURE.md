@@ -42,6 +42,8 @@ overwrites an existing project. `rustcraft-project` owns the format; the IDE and
 | Cargo Integration | `rustcraft-cargo` | Command execution, streamed output, rustc JSON diagnostics |
 | Git Integration | `rustcraft-git` | Status, diff, stage, commit, branches, checkout, history (libgit2); fetch/pull/push through the installed `git` for credential-helper support |
 | Editor Engine | `rustcraft-editor` | Rope text buffer, undo/redo, caret/selection session, Rust tokenizer, search & replace |
+| Rust Language Integration | `rustcraft-lsp` | LSP client for rust-analyzer: document sync, diagnostics, completion, definition, references, hover |
+| Terminal | `rustcraft-terminal` | Shell over ConPTY/pty with VT100 screen emulation and snapshots |
 | UI Layer | `rustcraft-ui` | Slint views, controller wiring, editor state |
 | External Agent Bridge | `rustcraft-cli` | Headless access to the same services for agents without MCP |
 

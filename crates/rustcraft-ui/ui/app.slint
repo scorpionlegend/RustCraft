@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 export { Theme } from "theme.slint";
-import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, CaretPos, CompletionItemData, ToolchainItem, EditorCommand } from "types.slint";
+import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, CaretPos, CompletionItemData, ToolchainItem, TerminalKey, TerminalRunData, EditorCommand } from "types.slint";
 import { MenuBar } from "widgets/menu_bar.slint";
 import { DropdownMenu } from "widgets/dropdown_menu.slint";
 import { IdeToolbar } from "widgets/toolbar.slint";
@@ -100,6 +100,12 @@ export component App inherits Window {
     in-out property <string> toolchain-pin-channel: "stable";
     in-out property <string> toolchain-build-target-input: "";
 
+    // ---- Integrated terminal ----
+    in-out property <[TerminalRunData]> terminal-runs;
+    in-out property <int> terminal-cursor-line: 0;
+    in-out property <int> terminal-cursor-column: 0;
+    in-out property <bool> terminal-cursor-visible: true;
+
     // ---- Git tool window ----
     in-out property <bool> git-available: false;
     in-out property <string> git-branch: "";
@@ -163,6 +169,8 @@ export component App inherits Window {
     callback toolchain-pin-requested(string);
     callback toolchain-build-target-requested(string);
     callback toolchain-build-target-clear-requested();
+    callback terminal-key(TerminalKey, string, bool, bool, bool);
+    callback terminal-resized(float, float);
     callback git-refresh-requested();
     callback git-view-selected(int);
     callback git-file-selected(string, bool);
@@ -308,6 +316,17 @@ export component App inherits Window {
                             git-pull => { root.git-pull-requested(); }
                             git-push => { root.git-push-requested(); }
                             git-checkout(branch) => { root.git-checkout-requested(branch); }
+
+                            terminal-runs: root.terminal-runs;
+                            terminal-cursor-line: root.terminal-cursor-line;
+                            terminal-cursor-column: root.terminal-cursor-column;
+                            terminal-cursor-visible: root.terminal-cursor-visible;
+                            terminal-key(key, text, control, shift, alt) => {
+                                root.terminal-key(key, text, control, shift, alt);
+                            }
+                            terminal-resized(columns, rows) => {
+                                root.terminal-resized(columns, rows);
+                            }
                         }
                     }
                 }
