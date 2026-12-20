@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { CodeSpan, EditorCommand, SelectionRect, UnderlineRect } from "../types.slint";
+import { CaretPos, CodeSpan, EditorCommand, SelectionRect, UnderlineRect } from "../types.slint";
 
 // RustCraft's code view: syntax highlighted spans, line numbers, caret and
 // selection, rendered from Rust models. Keyboard input is translated to
@@ -10,6 +10,7 @@ export component CodeView inherits Rectangle {
     in property <[CodeSpan]> spans;
     in property <[SelectionRect]> selections;
     in property <[UnderlineRect]> underlines;
+    in property <[CaretPos]> carets;
     in property <[string]> line-numbers;
     in property <int> caret-line: 0;
     in property <int> caret-column: 0;
@@ -18,7 +19,7 @@ export component CodeView inherits Rectangle {
     in property <length> gutter-width: 56px;
 
     callback editor-command(EditorCommand, string, bool);
-    callback pointer-pressed(length, length, length, length, bool);
+    callback pointer-pressed(length, length, length, length, int);
 
     measure := Text {
         text: "0000000000";
@@ -37,9 +38,27 @@ export component CodeView inherits Rectangle {
         height: 100%;
 
         key-pressed(event) => {
+            // Multi-cursor shortcuts must be checked before plain Ctrl ones.
+            if (event.modifiers.control && event.modifiers.alt && event.text == Key.DownArrow) {
+                root.editor-command(EditorCommand.AddCursorBelow, "", false);
+                return EventResult.accept;
+            }
+            if (event.modifiers.control && event.modifiers.alt && event.text == Key.UpArrow) {
+                root.editor-command(EditorCommand.AddCursorAbove, "", false);
+                return EventResult.accept;
+            }
+
             if (event.modifiers.control) {
                 if (event.text == "a") {
                     root.editor-command(EditorCommand.SelectAll, "", false);
+                    return EventResult.accept;
+                }
+                if (event.text == "d") {
+                    root.editor-command(EditorCommand.SelectNextOccurrence, "", false);
+                    return EventResult.accept;
+                }
+                if (event.text == "l" && event.modifiers.shift) {
+                    root.editor-command(EditorCommand.SelectAllOccurrences, "", false);
                     return EventResult.accept;
                 }
                 if (event.text == "c") {
@@ -207,10 +226,10 @@ export component CodeView inherits Rectangle {
                 vertical-alignment: center;
             }
 
-            // Caret.
-            Rectangle {
-                x: 8px + root.caret-column * root.char-width;
-                y: root.caret-line * root.line-height;
+            // Carets.
+            for caret in root.carets : Rectangle {
+                x: 8px + caret.column * root.char-width;
+                y: caret.line * root.line-height;
                 width: 2px;
                 height: root.line-height;
                 background: Theme.accent;
@@ -228,7 +247,7 @@ export component CodeView inherits Rectangle {
                             self.mouse-y,
                             root.char-width,
                             root.line-height,
-                            false
+                            event.modifiers.alt ? 2 : 0
                         );
                     }
                 }
@@ -240,9 +259,19 @@ export component CodeView inherits Rectangle {
                             self.mouse-y,
                             root.char-width,
                             root.line-height,
-                            true
+                            1
                         );
                     }
+                }
+
+                double-clicked => {
+                    root.pointer-pressed(
+                        self.mouse-x,
+                        self.mouse-y,
+                        root.char-width,
+                        root.line-height,
+                        3
+                    );
                 }
             }
         }

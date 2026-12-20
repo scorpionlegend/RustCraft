@@ -12,7 +12,7 @@ pub mod session;
 
 pub use highlight::{Span, TokenKind, highlight_rust};
 pub use search::{Match, SearchOptions};
-pub use session::EditorSession;
+pub use session::{EditorSession, Selection};
 
 /// Maximum number of undo steps kept per document.
 pub const MAX_UNDO_STEPS: usize = 500;
@@ -29,11 +29,16 @@ struct Edit {
 }
 
 /// A text buffer with undo/redo.
+///
+/// Edits are recorded as undo groups. A single edit is a group of one; a
+/// multi-cursor command opens a group so it undoes as one step.
 #[derive(Clone, Debug)]
 pub struct TextDocument {
     rope: Rope,
-    undo_stack: Vec<Edit>,
-    redo_stack: Vec<Edit>,
+    undo_stack: Vec<Vec<Edit>>,
+    redo_stack: Vec<Vec<Edit>>,
+    /// Nesting depth of the currently open edit group.
+    group_depth: usize,
 }
 
 impl Default for TextDocument {
@@ -48,6 +53,7 @@ impl TextDocument {
             rope: Rope::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            group_depth: 0,
         }
     }
 
@@ -56,6 +62,7 @@ impl TextDocument {
             rope: Rope::from_str(text),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            group_depth: 0,
         }
     }
 
@@ -120,15 +127,53 @@ impl TextDocument {
         if !text.is_empty() {
             self.rope.insert(index, text);
         }
-        self.undo_stack.push(Edit {
+        self.record_edit(Edit {
             index,
             removed,
             inserted: text.to_string(),
         });
-        if self.undo_stack.len() > MAX_UNDO_STEPS {
+    }
+
+    /// Append an edit to the current undo group (or start a new one).
+    fn record_edit(&mut self, edit: Edit) {
+        self.redo_stack.clear();
+        if self.group_depth > 0 {
+            if let Some(group) = self.undo_stack.last_mut() {
+                group.push(edit);
+                return;
+            }
+        }
+        self.undo_stack.push(vec![edit]);
+        self.trim_undo();
+    }
+
+    fn trim_undo(&mut self) {
+        while self.undo_stack.len() > MAX_UNDO_STEPS {
             self.undo_stack.remove(0);
         }
-        self.redo_stack.clear();
+    }
+
+    /// Start grouping edits so they undo as one step. Nested calls are counted.
+    pub fn begin_edit_group(&mut self) {
+        if self.group_depth == 0 {
+            self.redo_stack.clear();
+            self.undo_stack.push(Vec::new());
+        }
+        self.group_depth += 1;
+    }
+
+    /// Close the current edit group.
+    pub fn end_edit_group(&mut self) {
+        if self.group_depth == 0 {
+            return;
+        }
+        self.group_depth -= 1;
+        if self.group_depth == 0 {
+            if self.undo_stack.last().is_some_and(|group| group.is_empty()) {
+                self.undo_stack.pop();
+            }
+            self.trim_undo();
+        }
     }
 
     /// Apply a full new text from an external editor surface (e.g. a UI text
@@ -170,31 +215,35 @@ impl TextDocument {
         self.replace(char_index, removed.chars().count(), inserted);
     }
 
-    /// Undo the last edit; returns false when the stack is empty.
+    /// Undo the last edit group; returns false when the stack is empty.
     pub fn undo(&mut self) -> bool {
-        let Some(edit) = self.undo_stack.pop() else {
+        let Some(group) = self.undo_stack.pop() else {
             return false;
         };
-        let inserted_len = edit.inserted.chars().count();
-        self.rope.remove(edit.index..edit.index + inserted_len);
-        if !edit.removed.is_empty() {
-            self.rope.insert(edit.index, &edit.removed);
+        for edit in group.iter().rev() {
+            let inserted_len = edit.inserted.chars().count();
+            self.rope.remove(edit.index..edit.index + inserted_len);
+            if !edit.removed.is_empty() {
+                self.rope.insert(edit.index, &edit.removed);
+            }
         }
-        self.redo_stack.push(edit);
+        self.redo_stack.push(group);
         true
     }
 
-    /// Redo the last undone edit; returns false when the stack is empty.
+    /// Redo the last undone edit group; returns false when the stack is empty.
     pub fn redo(&mut self) -> bool {
-        let Some(edit) = self.redo_stack.pop() else {
+        let Some(group) = self.redo_stack.pop() else {
             return false;
         };
-        let removed_len = edit.removed.chars().count();
-        self.rope.remove(edit.index..edit.index + removed_len);
-        if !edit.inserted.is_empty() {
-            self.rope.insert(edit.index, &edit.inserted);
+        for edit in &group {
+            let removed_len = edit.removed.chars().count();
+            self.rope.remove(edit.index..edit.index + removed_len);
+            if !edit.inserted.is_empty() {
+                self.rope.insert(edit.index, &edit.inserted);
+            }
         }
-        self.undo_stack.push(edit);
+        self.undo_stack.push(group);
         true
     }
 
@@ -259,6 +308,21 @@ mod tests {
         assert!(doc.redo());
         assert_eq!(doc.text(), "abc");
         assert!(!doc.can_redo());
+    }
+
+    #[test]
+    fn edit_groups_undo_as_one_step() {
+        let mut doc = TextDocument::from_text("one two three");
+        doc.begin_edit_group();
+        doc.replace(0, 3, "1"); // "1 two three"
+        doc.replace(2, 3, "2"); // "1 2 three"
+        doc.replace(4, 5, "3"); // "1 2 3"
+        doc.end_edit_group();
+        assert_eq!(doc.text(), "1 2 3");
+        assert!(doc.undo());
+        assert_eq!(doc.text(), "one two three");
+        assert!(doc.redo());
+        assert_eq!(doc.text(), "1 2 3");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { LineEdit } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { CodeSpan, EditorCommand, EditorTab, SelectionRect, UnderlineRect } from "../types.slint";
+import { CaretPos, CodeSpan, EditorCommand, EditorTab, SelectionRect, UnderlineRect } from "../types.slint";
 import { IconButton, ToolButton } from "controls.slint";
 import { CodeView } from "code_view.slint";
 
@@ -13,6 +13,7 @@ export component EditorPanel inherits Rectangle {
     in property <[CodeSpan]> spans;
     in property <[SelectionRect]> selections;
     in property <[UnderlineRect]> underlines;
+    in property <[CaretPos]> carets;
     in property <[string]> line-numbers;
     in property <int> caret-line: 0;
     in property <int> caret-column: 0;
@@ -31,7 +32,7 @@ export component EditorPanel inherits Rectangle {
     callback tab-closed(int);
     callback save-requested();
     callback editor-command(EditorCommand, string, bool);
-    callback pointer-pressed(length, length, length, length, bool);
+    callback pointer-pressed(length, length, length, length, int);
     callback find-next-requested();
     callback find-prev-requested();
     callback find-replace-requested();
@@ -227,6 +228,7 @@ export component EditorPanel inherits Rectangle {
             spans: root.spans;
             selections: root.selections;
             underlines: root.underlines;
+            carets: root.carets;
             line-numbers: root.line-numbers;
             caret-line: root.caret-line;
             caret-column: root.caret-column;
@@ -236,8 +238,8 @@ export component EditorPanel inherits Rectangle {
             editor-command(command, text, extend) => {
                 root.editor-command(command, text, extend);
             }
-            pointer-pressed(x, y, char-width, line-height, extend) => {
-                root.pointer-pressed(x, y, char-width, line-height, extend);
+            pointer-pressed(x, y, char-width, line-height, mode) => {
+                root.pointer-pressed(x, y, char-width, line-height, mode);
             }
         }
 

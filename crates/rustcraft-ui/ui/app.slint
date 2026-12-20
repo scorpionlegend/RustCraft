@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 export { Theme } from "theme.slint";
-import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, EditorCommand } from "types.slint";
+import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, CaretPos, EditorCommand } from "types.slint";
 import { MenuBar } from "widgets/menu_bar.slint";
 import { DropdownMenu } from "widgets/dropdown_menu.slint";
 import { IdeToolbar } from "widgets/toolbar.slint";
@@ -29,6 +29,7 @@ export component App inherits Window {
     in-out property <[CodeSpan]> code-spans;
     in-out property <[SelectionRect]> code-selections;
     in-out property <[UnderlineRect]> code-underlines;
+    in-out property <[CaretPos]> code-carets;
     in-out property <[string]> code-line-numbers;
     in-out property <int> caret-line: 0;
     in-out property <int> caret-column: 0;
@@ -97,7 +98,7 @@ export component App inherits Window {
     callback tab-selected(int);
     callback tab-closed(int);
     callback editor-command(EditorCommand, string, bool);
-    callback pointer-pressed(length, length, length, length, bool);
+    callback pointer-pressed(length, length, length, length, int);
     callback find-next-requested();
     callback find-prev-requested();
     callback find-replace-requested();
@@ -193,6 +194,7 @@ export component App inherits Window {
                             spans: root.code-spans;
                             selections: root.code-selections;
                             underlines: root.code-underlines;
+                            carets: root.code-carets;
                             line-numbers: root.code-line-numbers;
                             caret-line: root.caret-line;
                             caret-column: root.caret-column;
@@ -207,8 +209,8 @@ export component App inherits Window {
                             editor-command(command, text, extend) => {
                                 root.editor-command(command, text, extend);
                             }
-                            pointer-pressed(x, y, char-width, line-height, extend) => {
-                                root.pointer-pressed(x, y, char-width, line-height, extend);
+                            pointer-pressed(x, y, char-width, line-height, mode) => {
+                                root.pointer-pressed(x, y, char-width, line-height, mode);
                             }
                             find-query <=> root.find-query;
                             replace-query <=> root.replace-query;

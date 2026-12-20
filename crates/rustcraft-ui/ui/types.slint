@@ -58,6 +58,11 @@ export struct SelectionRect {
     end-column: int,
 }
 
+export struct CaretPos {
+    line: int,
+    column: int,
+}
+
 // Semantic editing commands produced by the code view and handled in Rust.
 export enum EditorCommand {
     Insert,
@@ -83,6 +88,11 @@ export enum EditorCommand {
     Paste,
     Find,
     Escape,
+    AddCursorBelow,
+    AddCursorAbove,
+    SelectNextOccurrence,
+    SelectAllOccurrences,
+    CollapseCursors,
 }
 
 export struct CategoryInfo {

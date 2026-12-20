@@ -28,7 +28,7 @@ use rustcraft_project::{
 };
 
 use crate::{
-    App, CategoryInfo, ChatMessage, CodeSpan, DiagnosticItem, EditorCommand, EditorTab,
+    App, CategoryInfo, CaretPos, ChatMessage, CodeSpan, DiagnosticItem, EditorCommand, EditorTab,
     ExplorerEntry, GitBranchItem, GitCommitItem, GitFileItem, MenuItemData, SelectionRect, Theme,
     UnderlineRect,
     documents::{Document, DocumentSet, display_path},
@@ -126,8 +126,8 @@ fn wire(inner: &Rc<Inner>) {
     });
 
     let this = inner.clone();
-    ui.on_pointer_pressed(move |x, y, char_width, line_height, extend| {
-        this.handle_pointer_pressed(x, y, char_width, line_height, extend)
+    ui.on_pointer_pressed(move |x, y, char_width, line_height, mode| {
+        this.handle_pointer_pressed(x, y, char_width, line_height, mode)
     });
 
     let this = inner.clone();
@@ -833,7 +833,22 @@ impl Inner {
                 return;
             }
             EditorCommand::Escape => {
-                self.update_ui(|ui| ui.set_find_visible(false));
+                let find_visible = self
+                    .ui
+                    .upgrade()
+                    .map(|ui| ui.get_find_visible())
+                    .unwrap_or(false);
+                if find_visible {
+                    self.update_ui(|ui| ui.set_find_visible(false));
+                } else {
+                    {
+                        let mut documents = self.documents.borrow_mut();
+                        if let Some(document) = documents.active_mut() {
+                            document.session.collapse_cursors();
+                        }
+                    }
+                    self.refresh_code_view();
+                }
                 return;
             }
             EditorCommand::Copy | EditorCommand::Cut | EditorCommand::Paste => {
@@ -877,6 +892,11 @@ impl Inner {
                 EditorCommand::DocumentStart => session.move_document_start(extend),
                 EditorCommand::DocumentEnd => session.move_document_end(extend),
                 EditorCommand::SelectAll => session.select_all(),
+                EditorCommand::AddCursorBelow => session.add_cursor_vertical(true),
+                EditorCommand::AddCursorAbove => session.add_cursor_vertical(false),
+                EditorCommand::SelectNextOccurrence => session.select_next_occurrence(),
+                EditorCommand::SelectAllOccurrences => session.select_all_occurrences(),
+                EditorCommand::CollapseCursors => session.collapse_cursors(),
                 EditorCommand::Undo => {
                     session.undo();
                 }
@@ -902,7 +922,7 @@ impl Inner {
         y: f32,
         char_width: f32,
         line_height: f32,
-        extend: bool,
+        mode: i32,
     ) {
         if char_width <= 0.0 || line_height <= 0.0 {
             return;
@@ -914,31 +934,45 @@ impl Inner {
             let Some(document) = documents.active_mut() else {
                 return;
             };
-            document.session.move_to_line_col(line, column, extend);
+            let index = document.session.document().line_col_to_char(line, column);
+            match mode {
+                // 3 = double-click: select the word
+                3 => document.session.select_word_at(index),
+                // 2 = Alt+Click: add a cursor
+                2 => document.session.add_cursor(index),
+                // 1 = drag: extend the selection
+                1 => document.session.move_to(index, true),
+                _ => document.session.move_to(index, false),
+            }
         }
         self.refresh_code_view();
     }
 
     fn handle_clipboard(&self, command: EditorCommand) {
-        let selected = self
+        let selected: Vec<String> = self
             .documents
             .borrow()
             .active()
-            .and_then(|document| document.session.selected_text());
+            .map(|document| document.session.selected_texts())
+            .unwrap_or_default();
         match command {
-            EditorCommand::Copy => match selected {
-                Some(text) => set_clipboard(&text),
-                None => self.set_status("Nothing selected"),
-            },
-            EditorCommand::Cut => match selected {
-                Some(text) => {
-                    set_clipboard(&text);
+            EditorCommand::Copy => {
+                if selected.is_empty() {
+                    self.set_status("Nothing selected");
+                } else {
+                    set_clipboard(&selected.join("\n"));
+                }
+            }
+            EditorCommand::Cut => {
+                if selected.is_empty() {
+                    self.set_status("Nothing selected");
+                } else {
+                    set_clipboard(&selected.join("\n"));
                     self.apply_session(|session| {
                         session.delete_selection();
                     });
                 }
-                None => self.set_status("Nothing selected"),
-            },
+            }
             EditorCommand::Paste => match get_clipboard() {
                 Some(text) => self.apply_session(|session| session.insert_text(&text)),
                 None => self.set_status("Clipboard is empty"),
@@ -1110,6 +1144,7 @@ impl Inner {
             ui.set_code_spans(ModelRc::new(VecModel::from(Vec::<CodeSpan>::new())));
             ui.set_code_selections(ModelRc::new(VecModel::from(Vec::<SelectionRect>::new())));
             ui.set_code_underlines(ModelRc::new(VecModel::from(Vec::<UnderlineRect>::new())));
+            ui.set_code_carets(ModelRc::new(VecModel::from(Vec::<CaretPos>::new())));
             ui.set_code_line_numbers(ModelRc::new(VecModel::from(
                 Vec::<slint::SharedString>::new(),
             )));
@@ -1194,11 +1229,20 @@ impl Inner {
                 .collect()
         };
         let (caret_line, caret_column) = session.caret_line_col();
+        let carets: Vec<CaretPos> = session
+            .carets_line_col()
+            .into_iter()
+            .map(|(line, column)| CaretPos {
+                line: line as i32,
+                column: column as i32,
+            })
+            .collect();
         drop(documents);
 
         ui.set_code_spans(ModelRc::new(VecModel::from(spans)));
         ui.set_code_selections(ModelRc::new(VecModel::from(selections)));
         ui.set_code_underlines(ModelRc::new(VecModel::from(underlines)));
+        ui.set_code_carets(ModelRc::new(VecModel::from(carets)));
         ui.set_code_line_numbers(ModelRc::new(VecModel::from(line_numbers)));
         ui.set_caret_line(caret_line as i32);
         ui.set_caret_column(caret_column as i32);
