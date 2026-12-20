@@ -734,6 +734,80 @@ mod tests {
         assert_eq!(position, Position { line: 1, character: 0 });
     }
 
+    #[tokio::test]
+    #[ignore = "requires rust-analyzer on PATH"]
+    async fn live_rust_analyzer() {
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(
+            dir.path().join("Cargo.toml"),
+            "[package]\nname = \"live-demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        let source = "pub fn greet() -> u32 { 42 }\n\npub fn caller() -> u32 { greet() }\n";
+        std::fs::write(dir.path().join("src/lib.rs"), source).unwrap();
+
+        let client = LspClient::start("rust-analyzer", &[], dir.path())
+            .await
+            .expect("rust-analyzer must be installed");
+        let init = tokio::time::timeout(Duration::from_secs(120), client.initialize(dir.path()))
+            .await
+            .expect("initialize timed out")
+            .expect("initialize failed");
+        assert!(init.sync_kind >= 1);
+
+        let file = dir.path().join("src/lib.rs");
+        client.open_document(&file, source).unwrap();
+
+        // Poll project-level symbol search first: it only succeeds once
+        // rust-analyzer finished loading the crate.
+        let mut loaded = false;
+        for attempt in 0..180 {
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            match client
+                .request("workspace/symbol", json!({ "query": "greet" }))
+                .await
+            {
+                Ok(Value::Array(items)) if !items.is_empty() => {
+                    eprintln!("project loaded after {}s", attempt + 1);
+                    loaded = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(err) => eprintln!("symbol request failed: {err}"),
+            }
+            if (attempt + 1) % 10 == 0 {
+                eprintln!("still loading after {}s", attempt + 1);
+            }
+        }
+        assert!(loaded, "rust-analyzer did not load the project");
+
+        // Poll go-to-definition on the `greet()` call until indexing is done.
+        let mut locations = Vec::new();
+        for attempt in 0..120 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            match client.definition(&file, 2, 27).await {
+                Ok(found) => {
+                    if !found.is_empty() {
+                        eprintln!("definition resolved after {}ms", (attempt + 1) * 500);
+                        locations = found;
+                        break;
+                    }
+                }
+                Err(err) => eprintln!("definition request failed: {err}"),
+            }
+        }
+        assert!(
+            !locations.is_empty(),
+            "definition did not resolve within 60 seconds"
+        );
+        assert!(locations.iter().any(|location| location.range.start.line == 0));
+
+        client.close_document(&file).unwrap();
+    }
+
     #[test]
     fn parses_location_shapes() {
         assert!(parse_locations(&Value::Null).is_empty());
