@@ -13,14 +13,14 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 
 ✅ Phase tests + `cargo check`/`cargo test` clean  
 
-## Phase 2 - Project wizard UI and Git (in progress)
+## Phase 2 - Project wizard UI and Git (complete)
 
 ✅ New Project wizard dialog (all categories incl. the extension scaffold, engine architecture selection, live initial-file preview)  
 ✅ Open project / recent projects (remembered in `recent_projects.ron`, capped and de-duplicated)  
 ✅ Compressed RustCraft project bundles (`.rcraft`: ZIP/deflate container with a RON manifest, safe extraction, export/import in both the IDE and the CLI)  
 
-- [ ] `rustcraft-git`: init, status, diff, stage, commit, branches, checkout, pull, push, history
-- [ ] Git panel and status-bar branch indicator; agent changes clearly marked
+✅ `rustcraft-git`: init, status, diff, stage, commit, branches, checkout, pull, push, history  
+✅ Git tool window (changes, diffs, stage/unstage, commit, history, branches, checkout, pull/push) and status-bar branch indicator  
 
 ## Phase 3 - Editor engine (planned)
 
@@ -47,6 +47,7 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 - [ ] Provider-independent model manager: OpenAI-compatible adapter, OpenRouter, Groq, Gemini, Ollama and local servers
 - [ ] Model selector, API key management (env var / OS keychain), connection testing
 - [ ] Permission requests and Agent Activity panel
+- [ ] Mark agent-generated changes clearly in the Git panel for review
 
 ## Phase 7 - External agents: MCP server and CLI (planned)
 

@@ -1,0 +1,342 @@
+import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { GitBranchItem, GitCommitItem, GitFileItem } from "../types.slint";
+import { ToolButton } from "controls.slint";
+
+// Git tool window: branch state, changed files with diffs, commit box and
+// switches for history and branches. All actions round-trip through Rust.
+export component GitPanel inherits Rectangle {
+    in property <bool> git-available: false;
+    in property <string> branch: "";
+    in property <string> upstream: "";
+    in property <int> ahead: 0;
+    in property <int> behind: 0;
+    in property <[GitFileItem]> files;
+    in property <[GitCommitItem]> history;
+    in property <[GitBranchItem]> branches;
+    in property <string> diff-text: "";
+    in-out property <string> message: "";
+    in property <bool> busy: false;
+    in-out property <int> view: 0; // 0 changes, 1 history, 2 branches
+
+    callback refresh-requested();
+    callback view-selected(int);
+    callback file-selected(string, bool);
+    callback stage-requested(string);
+    callback unstage-requested(string);
+    callback stage-all-requested();
+    callback unstage-all-requested();
+    callback commit-requested(string);
+    callback pull-requested();
+    callback push-requested();
+    callback checkout-requested(string);
+
+    background: Theme.panel;
+
+    VerticalLayout {
+        spacing: 0;
+
+        // Branch bar
+        Rectangle {
+            height: 30px;
+            background: Theme.panel-alt;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 8px;
+                spacing: 6px;
+
+                Text {
+                    text: "⑂ " + root.branch;
+                    color: Theme.accent;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.upstream;
+                    color: Theme.text-faint;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+
+                if root.ahead > 0 : Text {
+                    text: "↑" + root.ahead;
+                    color: Theme.success;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+
+                if root.behind > 0 : Text {
+                    text: "↓" + root.behind;
+                    color: Theme.warning;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { }
+
+                ToolButton {
+                    label: "Stage All";
+                    enabled: !root.busy;
+                    clicked => { root.stage-all-requested(); }
+                }
+                ToolButton {
+                    label: "Unstage All";
+                    enabled: !root.busy;
+                    clicked => { root.unstage-all-requested(); }
+                }
+                ToolButton {
+                    label: "Pull";
+                    enabled: !root.busy;
+                    clicked => { root.pull-requested(); }
+                }
+                ToolButton {
+                    label: "Push";
+                    enabled: !root.busy;
+                    clicked => { root.push-requested(); }
+                }
+                ToolButton {
+                    label: "Refresh";
+                    enabled: !root.busy;
+                    clicked => { root.refresh-requested(); }
+                }
+            }
+        }
+
+        // No repository state
+        if !root.git-available : Rectangle {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+
+                Text {
+                    text: "No Git repository in this project";
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Initialize one with `git init` in the terminal or the CLI.";
+                    color: Theme.text-faint;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        // Main area
+        if root.git-available : HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 0;
+
+            // Left column: changes / history / branches
+            Rectangle {
+                width: 320px;
+
+                VerticalLayout {
+                    spacing: 0;
+
+                    Rectangle {
+                        height: 26px;
+                        background: Theme.panel-alt;
+
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            spacing: 2px;
+
+                            for title[i] in ["Changes", "History", "Branches"] : Rectangle {
+                                width: 84px;
+                                background: i == root.view ? Theme.panel : transparent;
+
+                                Text {
+                                    text: title;
+                                    color: i == root.view ? Theme.text : Theme.text-muted;
+                                    font-size: 11px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.view = i;
+                                        root.view-selected(i);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Changes list
+                    if root.view == 0 : ListView {
+                        for file in root.files : Rectangle {
+                            height: 22px;
+                            background: file-touch.has-hover ? Theme.hover : transparent;
+
+                            file-touch := TouchArea {
+                                clicked => { root.file-selected(file.path, file.staged); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 6px;
+                                spacing: 6px;
+
+                                Text {
+                                    text: file.state;
+                                    color: file.staged ? Theme.success : Theme.warning;
+                                    font-family: Theme.mono-font;
+                                    font-size: 11px;
+                                    width: 14px;
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    text: file.path;
+                                    color: Theme.text;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                Rectangle { }
+
+                                if file.staged : ToolButton {
+                                    label: "Unstage";
+                                    clicked => { root.unstage-requested(file.path); }
+                                }
+
+                                if !file.staged && file.state != "?" : ToolButton {
+                                    label: "Stage";
+                                    clicked => { root.stage-requested(file.path); }
+                                }
+                            }
+                        }
+                    }
+
+                    // History list
+                    if root.view == 1 : ListView {
+                        for commit in root.history : Rectangle {
+                            height: 38px;
+
+                            VerticalLayout {
+                                padding-left: 8px;
+                                padding-top: 3px;
+                                spacing: 1px;
+
+                                Text {
+                                    text: commit.summary;
+                                    color: Theme.text;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: commit.id + " · " + commit.author;
+                                    color: Theme.text-faint;
+                                    font-size: 10px;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+
+                    // Branches list
+                    if root.view == 2 : ListView {
+                        for branch in root.branches : Rectangle {
+                            height: 24px;
+                            background: branch-touch.has-hover && !branch.is-head ? Theme.hover : transparent;
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 6px;
+
+                                Text {
+                                    text: branch.is-head ? "●" : "○";
+                                    color: branch.is-head ? Theme.accent : Theme.text-faint;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    text: branch.name;
+                                    color: branch.is-head ? Theme.accent : (branch.is-remote ? Theme.text-muted : Theme.text);
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+
+                            branch-touch := TouchArea {
+                                enabled: !branch.is-head && !branch.is-remote;
+                                mouse-cursor: pointer;
+                                clicked => { root.checkout-requested(branch.name); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 1px;
+                background: Theme.border;
+            }
+
+            // Right column: diff / hints
+            Rectangle {
+                horizontal-stretch: 1;
+
+                ScrollView {
+                    Text {
+                        text: root.view == 0
+                            ? (root.diff-text == ""
+                                ? "Select a changed file to see its diff."
+                                : root.diff-text)
+                            : root.view == 1
+                                ? "Commit history - newest first."
+                                : "Click a local branch to check it out.";
+                        color: Theme.text-muted;
+                        font-family: Theme.mono-font;
+                        font-size: 11px;
+                        vertical-alignment: top;
+                    }
+                }
+            }
+        }
+
+        // Commit row
+        if root.git-available : Rectangle {
+            height: 34px;
+            background: Theme.panel-alt;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 6px;
+
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.message;
+                    placeholder-text: "Commit message";
+                    enabled: !root.busy;
+                    accepted => {
+                        if (root.message != "") {
+                            root.commit-requested(root.message);
+                        }
+                    }
+                }
+
+                ToolButton {
+                    label: "Commit";
+                    accent: true;
+                    enabled: !root.busy && root.message != "";
+                    clicked => { root.commit-requested(root.message); }
+                }
+            }
+        }
+    }
+}

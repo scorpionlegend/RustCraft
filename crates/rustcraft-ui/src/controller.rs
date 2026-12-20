@@ -18,13 +18,15 @@ use rustcraft_cargo::{
     CargoDiagnostic, CargoEvent, CargoRequest, CargoRunner, CargoSubcommand, DiagnosticSeverity,
 };
 use rustcraft_core::{permissions::PermissionManager, recents::RecentProjects};
+use rustcraft_git::GitRepo;
 use rustcraft_project::{
     ARCHIVE_EXTENSION, CreateProjectRequest, EngineArch, ProjectCategory, RustProject,
     create_project, export_project, import_project, scan_file_tree, template_preview, toolchain,
 };
 
 use crate::{
-    App, CategoryInfo, ChatMessage, DiagnosticItem, EditorTab, ExplorerEntry, MenuItemData,
+    App, CategoryInfo, ChatMessage, DiagnosticItem, EditorTab, ExplorerEntry, GitBranchItem,
+    GitCommitItem, GitFileItem, MenuItemData,
     documents::{Document, DocumentSet, display_path},
     tree_view::{TreeViewState, visible_entries},
 };
@@ -52,6 +54,7 @@ impl AppController {
             cargo_task: RefCell::new(None),
             recents: RefCell::new(recents),
             recents_path,
+            git: RefCell::new(None),
         });
         inner.initialize();
         wire(&inner);
@@ -70,6 +73,7 @@ struct Inner {
     cargo_task: RefCell<Option<JoinHandle<()>>>,
     recents: RefCell<RecentProjects>,
     recents_path: Option<PathBuf>,
+    git: RefCell<Option<GitRepo>>,
 }
 
 fn wire(inner: &Rc<Inner>) {
@@ -172,6 +176,39 @@ fn wire(inner: &Rc<Inner>) {
 
     let this = inner.clone();
     ui.on_wizard_engine_arch_changed(move |index| this.update_wizard_preview(None, Some(index)));
+
+    let this = inner.clone();
+    ui.on_git_refresh_requested(move || this.refresh_git());
+
+    let this = inner.clone();
+    ui.on_git_view_selected(move |_index| this.refresh_git());
+
+    let this = inner.clone();
+    ui.on_git_file_selected(move |path, staged| this.git_select_file(path.as_str(), staged));
+
+    let this = inner.clone();
+    ui.on_git_stage_requested(move |path| this.git_stage(path.as_str()));
+
+    let this = inner.clone();
+    ui.on_git_unstage_requested(move |path| this.git_unstage(path.as_str()));
+
+    let this = inner.clone();
+    ui.on_git_stage_all_requested(move || this.git_stage_all());
+
+    let this = inner.clone();
+    ui.on_git_unstage_all_requested(move || this.git_unstage_all());
+
+    let this = inner.clone();
+    ui.on_git_commit_requested(move |message| this.git_commit(message.as_str()));
+
+    let this = inner.clone();
+    ui.on_git_pull_requested(move || this.git_remote("pull"));
+
+    let this = inner.clone();
+    ui.on_git_push_requested(move || this.git_remote("push"));
+
+    let this = inner.clone();
+    ui.on_git_checkout_requested(move |branch| this.git_checkout(branch.as_str()));
 }
 
 impl Inner {
@@ -337,12 +374,14 @@ impl Inner {
         self.remember_project(&root, &name);
         *self.project.borrow_mut() = Some(project);
         *self.permissions.borrow_mut() = Some(Arc::new(PermissionManager::new(&root)));
+        *self.git.borrow_mut() = GitRepo::open(&root).ok();
         *self.entries.borrow_mut() = entries;
         self.tree.borrow_mut().clear();
         self.documents.borrow_mut().clear();
 
         self.refresh_tree();
         self.refresh_documents();
+        self.refresh_git();
 
         self.update_ui(|ui| {
             ui.set_project_name(name.into());
@@ -396,6 +435,118 @@ impl Inner {
             }
             None => self.set_status("Unknown recent project"),
         }
+    }
+
+    fn refresh_git(&self) {
+        let snapshot = self.git.borrow().as_ref().map(collect_git_snapshot);
+        match snapshot {
+            Some(snapshot) => self.update_ui(move |ui| apply_git_snapshot(ui, snapshot)),
+            None => self.update_ui(apply_git_unavailable),
+        }
+    }
+
+    fn git_select_file(&self, path: &str, staged: bool) {
+        let diff = self
+            .git
+            .borrow()
+            .as_ref()
+            .and_then(|git| git.diff(staged, Some(Path::new(path))).ok())
+            .unwrap_or_default();
+        self.update_ui(move |ui| ui.set_git_diff(diff.into()));
+    }
+
+    fn with_git(&self, operation: impl FnOnce(&GitRepo) -> Result<(), rustcraft_git::GitError>) {
+        let result = match self.git.borrow().as_ref() {
+            Some(git) => operation(git),
+            None => {
+                self.set_status("No Git repository");
+                return;
+            }
+        };
+        match result {
+            Ok(()) => self.refresh_git(),
+            Err(err) => self.set_status(&format!("Git error: {err}")),
+        }
+    }
+
+    fn git_stage(&self, path: &str) {
+        self.with_git(|git| git.stage(path));
+    }
+
+    fn git_unstage(&self, path: &str) {
+        self.with_git(|git| git.unstage(path));
+    }
+
+    fn git_stage_all(&self) {
+        self.with_git(GitRepo::stage_all);
+    }
+
+    fn git_unstage_all(&self) {
+        self.with_git(GitRepo::unstage_all);
+    }
+
+    fn git_checkout(&self, branch: &str) {
+        self.with_git(|git| git.checkout(branch));
+    }
+
+    fn git_commit(&self, message: &str) {
+        let message = message.trim().to_string();
+        if message.is_empty() {
+            return;
+        }
+        let result = match self.git.borrow().as_ref() {
+            Some(git) => git.commit(&message),
+            None => {
+                self.set_status("No Git repository");
+                return;
+            }
+        };
+        match result {
+            Ok(oid) => {
+                self.update_ui(|ui| ui.set_git_message("".into()));
+                self.refresh_git();
+                let short = &oid[..oid.len().min(8)];
+                self.set_status(&format!("Committed {short}"));
+            }
+            Err(err) => self.set_status(&format!("Commit failed: {err}")),
+        }
+    }
+
+    /// Run a network Git operation (pull/push) off the UI thread, then refresh.
+    fn git_remote(&self, action: &str) {
+        let Some(workdir) = self
+            .git
+            .borrow()
+            .as_ref()
+            .map(|git| git.workdir().to_path_buf())
+        else {
+            self.set_status("No Git repository");
+            return;
+        };
+        self.update_ui(|ui| ui.set_git_busy(true));
+        let ui_weak = self.ui.clone();
+        let action = action.to_string();
+        self.runtime.spawn_blocking(move || {
+            let result = match action.as_str() {
+                "pull" => rustcraft_git::remote::run_git(&workdir, &["pull", "--ff-only"]),
+                _ => rustcraft_git::remote::run_git(&workdir, &["push"]),
+            };
+            let line = match &result {
+                Ok(_) => format!("git {action} succeeded"),
+                Err(err) => format!("git {action} failed: {err}"),
+            };
+            let snapshot = GitRepo::open(&workdir)
+                .ok()
+                .map(|repo| collect_git_snapshot(&repo));
+            let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                ui.set_git_busy(false);
+                ui.set_status_message(line.into());
+                match snapshot {
+                    Some(snapshot) => apply_git_snapshot(&ui, snapshot),
+                    None => apply_git_unavailable(&ui),
+                }
+            });
+        });
     }
 
     fn open_bundle_dialog(&self) {
@@ -822,7 +973,7 @@ impl Inner {
             ],
             4 => vec![
                 item("Terminal", "", "terminal", false),
-                item("Git", "", "git", false),
+                item("Git", "", "git", has_project),
                 item("Toolchains…", "", "toolchains", false),
                 item("Settings…", "", "settings", false),
             ],
@@ -874,6 +1025,13 @@ impl Inner {
             "format" => self.start_cargo(CargoSubcommand::Fmt),
             "stop" => self.stop_cargo(),
             "new-project" => self.open_wizard(),
+            "git" => {
+                self.update_ui(|ui| {
+                    ui.set_bottom_visible(true);
+                    ui.set_bottom_tab(3);
+                });
+                self.refresh_git();
+            }
             "about" => self.set_status(
                 "RustCraft 0.1.0 - Rust IDE with first-class AI agent integration",
             ),
@@ -915,6 +1073,79 @@ fn diagnostic_to_ui(diagnostic: &CargoDiagnostic) -> DiagnosticItem {
             .to_string()
             .into(),
     }
+}
+
+/// Plain snapshot of Git state, safe to move into a UI-thread closure.
+struct GitSnapshot {
+    branch: String,
+    upstream: String,
+    ahead: i32,
+    behind: i32,
+    files: Vec<GitFileItem>,
+    history: Vec<GitCommitItem>,
+    branches: Vec<GitBranchItem>,
+}
+
+fn collect_git_snapshot(git: &GitRepo) -> GitSnapshot {
+    let status = git.status().unwrap_or_default();
+    GitSnapshot {
+        branch: status.branch.unwrap_or_default(),
+        upstream: status.upstream.unwrap_or_default(),
+        ahead: status.ahead as i32,
+        behind: status.behind as i32,
+        files: status
+            .files
+            .iter()
+            .map(|file| GitFileItem {
+                path: file.path.as_str().into(),
+                state: file.state.short().into(),
+                staged: file.staged,
+            })
+            .collect(),
+        history: git
+            .history(40)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|commit| GitCommitItem {
+                id: commit.id.chars().take(8).collect::<String>().into(),
+                summary: commit.summary.into(),
+                author: commit.author.into(),
+            })
+            .collect(),
+        branches: git
+            .branches()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|branch| GitBranchItem {
+                name: branch.name.into(),
+                is_head: branch.is_head,
+                is_remote: branch.is_remote,
+            })
+            .collect(),
+    }
+}
+
+fn apply_git_snapshot(ui: &App, snapshot: GitSnapshot) {
+    ui.set_git_available(true);
+    ui.set_git_branch(snapshot.branch.into());
+    ui.set_git_upstream(snapshot.upstream.into());
+    ui.set_git_ahead(snapshot.ahead);
+    ui.set_git_behind(snapshot.behind);
+    ui.set_git_files(ModelRc::new(VecModel::from(snapshot.files)));
+    ui.set_git_history(ModelRc::new(VecModel::from(snapshot.history)));
+    ui.set_git_branches(ModelRc::new(VecModel::from(snapshot.branches)));
+}
+
+fn apply_git_unavailable(ui: &App) {
+    ui.set_git_available(false);
+    ui.set_git_branch("".into());
+    ui.set_git_upstream("".into());
+    ui.set_git_ahead(0);
+    ui.set_git_behind(0);
+    ui.set_git_files(ModelRc::new(VecModel::from(Vec::<GitFileItem>::new())));
+    ui.set_git_history(ModelRc::new(VecModel::from(Vec::<GitCommitItem>::new())));
+    ui.set_git_branches(ModelRc::new(VecModel::from(Vec::<GitBranchItem>::new())));
+    ui.set_git_diff("".into());
 }
 
 /// Push a snapshot of streaming Cargo results to the UI thread.

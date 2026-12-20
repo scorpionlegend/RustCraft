@@ -6,6 +6,7 @@ export component StatusBar inherits Rectangle {
     in property <string> active-file: "";
     in property <string> toolchain: "";
     in property <string> message: "";
+    in property <string> branch: "";
     in property <bool> busy: false;
 
     height: Theme.status-height;
@@ -32,6 +33,13 @@ export component StatusBar inherits Rectangle {
         }
 
         Rectangle { }
+
+        if root.branch != "" : Text {
+            text: "⑂ " + root.branch;
+            color: Theme.accent;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
 
         if root.busy : Text {
             text: "Working…";

@@ -1,7 +1,8 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { DiagnosticItem } from "../types.slint";
+import { DiagnosticItem, GitBranchItem, GitCommitItem, GitFileItem } from "../types.slint";
 import { IconButton } from "controls.slint";
+import { GitPanel } from "git_panel.slint";
 
 // Bottom dock: Cargo output, compiler problems and test output.
 export component BottomPanel inherits Rectangle {
@@ -13,6 +14,32 @@ export component BottomPanel inherits Rectangle {
     callback tab-selected(int);
     callback problem-activated(string, int);
     callback close-requested();
+
+    // Git tool window state, forwarded to GitPanel.
+    in property <bool> git-available: false;
+    in property <string> git-branch: "";
+    in property <string> git-upstream: "";
+    in property <int> git-ahead: 0;
+    in property <int> git-behind: 0;
+    in property <[GitFileItem]> git-files;
+    in property <[GitCommitItem]> git-history;
+    in property <[GitBranchItem]> git-branches;
+    in property <string> git-diff: "";
+    in-out property <string> git-message: "";
+    in property <bool> git-busy: false;
+    in-out property <int> git-view: 0;
+
+    callback git-refresh();
+    callback git-view-selected(int);
+    callback git-file-selected(string, bool);
+    callback git-stage(string);
+    callback git-unstage(string);
+    callback git-stage-all();
+    callback git-unstage-all();
+    callback git-commit(string);
+    callback git-pull();
+    callback git-push();
+    callback git-checkout(string);
 
     background: Theme.panel;
 
@@ -29,7 +56,7 @@ export component BottomPanel inherits Rectangle {
                 padding-right: 6px;
                 spacing: 0;
 
-                for title[i] in ["Output", "Problems", "Tests"] : Rectangle {
+                for title[i] in ["Output", "Problems", "Tests", "Git"] : Rectangle {
                     width: 96px;
                     background: i == root.active-tab ? Theme.panel : transparent;
 
@@ -131,6 +158,35 @@ export component BottomPanel inherits Rectangle {
                 font-size: 12px;
                 vertical-alignment: top;
             }
+        }
+
+        // Git
+        if root.active-tab == 3 : GitPanel {
+            vertical-stretch: 1;
+            git-available: root.git-available;
+            branch: root.git-branch;
+            upstream: root.git-upstream;
+            ahead: root.git-ahead;
+            behind: root.git-behind;
+            files: root.git-files;
+            history: root.git-history;
+            branches: root.git-branches;
+            diff-text: root.git-diff;
+            message <=> root.git-message;
+            busy: root.git-busy;
+            view <=> root.git-view;
+
+            refresh-requested => { root.git-refresh(); }
+            view-selected(index) => { root.git-view-selected(index); }
+            file-selected(path, staged) => { root.git-file-selected(path, staged); }
+            stage-requested(path) => { root.git-stage(path); }
+            unstage-requested(path) => { root.git-unstage(path); }
+            stage-all-requested => { root.git-stage-all(); }
+            unstage-all-requested => { root.git-unstage-all(); }
+            commit-requested(message) => { root.git-commit(message); }
+            pull-requested => { root.git-pull(); }
+            push-requested => { root.git-push(); }
+            checkout-requested(branch) => { root.git-checkout(branch); }
         }
     }
 

@@ -40,3 +40,22 @@ export struct CategoryInfo {
     description: string,
     has-engine-arch: bool,
 }
+
+export struct GitFileItem {
+    path: string,
+    // Short status code: A, M, D, R, T, ?, !
+    state: string,
+    staged: bool,
+}
+
+export struct GitCommitItem {
+    id: string,
+    summary: string,
+    author: string,
+}
+
+export struct GitBranchItem {
+    name: string,
+    is-head: bool,
+    is-remote: bool,
+}

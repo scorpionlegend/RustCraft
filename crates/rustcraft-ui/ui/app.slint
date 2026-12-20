@@ -1,7 +1,7 @@
 // RustCraft main window: the traditional IDE interface.
 
 import { Theme } from "theme.slint";
-import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, MenuItemData, CategoryInfo } from "types.slint";
+import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem } from "types.slint";
 import { MenuBar } from "widgets/menu_bar.slint";
 import { DropdownMenu } from "widgets/dropdown_menu.slint";
 import { IdeToolbar } from "widgets/toolbar.slint";
@@ -64,6 +64,20 @@ export component App inherits Window {
     in-out property <bool> wizard-show-engine-arch: false;
     in-out property <string> wizard-error: "";
 
+    // ---- Git tool window ----
+    in-out property <bool> git-available: false;
+    in-out property <string> git-branch: "";
+    in-out property <string> git-upstream: "";
+    in-out property <int> git-ahead: 0;
+    in-out property <int> git-behind: 0;
+    in-out property <[GitFileItem]> git-files;
+    in-out property <[GitCommitItem]> git-history;
+    in-out property <[GitBranchItem]> git-branches;
+    in-out property <string> git-diff: "";
+    in-out property <string> git-message: "";
+    in-out property <bool> git-busy: false;
+    in-out property <int> git-view: 0;
+
     // ---- Callbacks handled by Rust ----
     callback menu-action(string);
     callback menu-toggled(int);
@@ -89,6 +103,17 @@ export component App inherits Window {
     callback wizard-browse-requested(string);
     callback wizard-category-changed(int);
     callback wizard-engine-arch-changed(int);
+    callback git-refresh-requested();
+    callback git-view-selected(int);
+    callback git-file-selected(string, bool);
+    callback git-stage-requested(string);
+    callback git-unstage-requested(string);
+    callback git-stage-all-requested();
+    callback git-unstage-all-requested();
+    callback git-commit-requested(string);
+    callback git-pull-requested();
+    callback git-push-requested();
+    callback git-checkout-requested(string);
 
     VerticalLayout {
         spacing: 0;
@@ -166,6 +191,31 @@ export component App inherits Window {
                             tab-selected(index) => { root.bottom-tab-selected(index); }
                             problem-activated(file, line) => { root.problem-activated(file, line); }
                             close-requested => { root.bottom-close-requested(); }
+
+                            git-available: root.git-available;
+                            git-branch: root.git-branch;
+                            git-upstream: root.git-upstream;
+                            git-ahead: root.git-ahead;
+                            git-behind: root.git-behind;
+                            git-files: root.git-files;
+                            git-history: root.git-history;
+                            git-branches: root.git-branches;
+                            git-diff: root.git-diff;
+                            git-message <=> root.git-message;
+                            git-busy: root.git-busy;
+                            git-view <=> root.git-view;
+
+                            git-refresh => { root.git-refresh-requested(); }
+                            git-view-selected(index) => { root.git-view-selected(index); }
+                            git-file-selected(path, staged) => { root.git-file-selected(path, staged); }
+                            git-stage(path) => { root.git-stage-requested(path); }
+                            git-unstage(path) => { root.git-unstage-requested(path); }
+                            git-stage-all => { root.git-stage-all-requested(); }
+                            git-unstage-all => { root.git-unstage-all-requested(); }
+                            git-commit(message) => { root.git-commit-requested(message); }
+                            git-pull => { root.git-pull-requested(); }
+                            git-push => { root.git-push-requested(); }
+                            git-checkout(branch) => { root.git-checkout-requested(branch); }
                         }
                     }
                 }
@@ -191,6 +241,7 @@ export component App inherits Window {
             active-file: root.active-file;
             toolchain: root.toolchain-label;
             message: root.status-message;
+            branch: root.git-branch;
             busy: root.cargo-running;
         }
     }

@@ -22,16 +22,25 @@ agent-facing crates depend on core services, never the reverse.
        +------------------+
 ```
 
-Planned crates follow the same rule: `rustcraft-git`, `rustcraft-lsp`, `rustcraft-agent`,
-`rustcraft-mcp` depend on core, not on each other's UI.
+Planned crates follow the same rule: `rustcraft-lsp`, `rustcraft-agent` and `rustcraft-mcp`
+depend on core, not on each other's UI.
+
+## RustCraft project bundles (.rcraft)
+
+`.rcraft` files are compressed ZIP containers (deflate) holding a Rust project plus a
+`rustcraft.ron` manifest written in RON: format marker, version, project name, root folder and
+creation time. Export excludes `target/`, `.git/` and `node_modules/`. Import is sandboxed: no
+absolute paths, drive letters or `..`, bounded extraction size and entry count, and it never
+overwrites an existing project. `rustcraft-project` owns the format; the IDE and CLI share it.
 
 ## Components
 
 | Component | Crate | Responsibility |
 |---|---|---|
-| IDE Core | `rustcraft-core` | Shared vocabulary: capabilities, permission rules, tool interface, events, configuration |
-| Project Manager | `rustcraft-project` | Cargo project discovery, explorer tree, wizard templates, rustup toolchains |
+| IDE Core | `rustcraft-core` | Shared vocabulary: capabilities, permission rules, tool interface, events, configuration, recent projects |
+| Project Manager | `rustcraft-project` | Cargo project discovery, explorer tree, wizard templates, `.rcraft` project bundles, rustup toolchains |
 | Cargo Integration | `rustcraft-cargo` | Command execution, streamed output, rustc JSON diagnostics |
+| Git Integration | `rustcraft-git` | Status, diff, stage, commit, branches, checkout, history (libgit2); fetch/pull/push through the installed `git` for credential-helper support |
 | UI Layer | `rustcraft-ui` | Slint views, controller wiring, editor state |
 | External Agent Bridge | `rustcraft-cli` | Headless access to the same services for agents without MCP |
 
