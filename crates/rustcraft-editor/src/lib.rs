@@ -6,6 +6,14 @@
 
 use ropey::Rope;
 
+pub mod highlight;
+pub mod search;
+pub mod session;
+
+pub use highlight::{Span, TokenKind, highlight_rust};
+pub use search::{Match, SearchOptions};
+pub use session::EditorSession;
+
 /// Maximum number of undo steps kept per document.
 pub const MAX_UNDO_STEPS: usize = 500;
 
@@ -77,6 +85,13 @@ impl TextDocument {
             return String::new();
         }
         self.rope.line(line).to_string()
+    }
+
+    /// Text between two character indices.
+    pub fn slice(&self, start: usize, end: usize) -> String {
+        let start = start.min(self.rope.len_chars());
+        let end = end.min(self.rope.len_chars()).max(start);
+        self.rope.slice(start..end).to_string()
     }
 
     /// Insert `text` at `char_index`.
@@ -200,11 +215,21 @@ impl TextDocument {
     }
 
     /// Convert 0-based `(line, column)` to a character index.
+    ///
+    /// The column is clamped to the visible line length (excluding the line
+    /// break) so moving the caret down from a long line never jumps to the
+    /// next line.
     pub fn line_col_to_char(&self, line: usize, column: usize) -> usize {
         let line = line.min(self.rope.len_lines().saturating_sub(1));
         let line_start = self.rope.line_to_char(line);
-        let line_len = self.rope.line(line).len_chars();
-        line_start + column.min(line_len)
+        let visible_len = self
+            .rope
+            .line(line)
+            .to_string()
+            .trim_end_matches(['\n', '\r'])
+            .chars()
+            .count();
+        line_start + column.min(visible_len)
     }
 }
 

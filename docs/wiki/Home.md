@@ -10,6 +10,7 @@ This wiki collects the project roadmap, architecture notes and development docum
 
 - [Roadmap](Roadmap) - development phases and status
 - [Architecture](Architecture) - how the crates fit together
+- [Themes](Themes) - customizing the color theme
 
 ## Project links
 

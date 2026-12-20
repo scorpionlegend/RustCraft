@@ -25,6 +25,8 @@ crates/
   rustcraft-core      domain types: capabilities, permissions, tools, events, configuration
   rustcraft-project   project discovery, file tree, project templates, toolchain detection
   rustcraft-cargo     Cargo commands, streamed output, structured diagnostics
+  rustcraft-git       Git status, diffs, staging, commits, branches, history
+  rustcraft-editor    rope text buffer, undo/redo, caret/selection, Rust tokenizer, search
   rustcraft-ui        Slint desktop UI (binary: rustcraft)
   rustcraft-cli       headless CLI for humans and external agents
 docs/

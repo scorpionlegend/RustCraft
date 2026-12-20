@@ -10,6 +10,7 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 ✅ `rustcraft-cargo`: Cargo command runner with streamed output, JSON diagnostics parsing, ANSI stripping  
 ✅ `rustcraft-ui`: Slint dark IDE shell (explorer, tabs, editor, build output, problems, status bar, resizable panels, menus)  
 ✅ `rustcraft-cli`: headless project and Cargo commands for humans and agents  
+✅ Editable color theme (`theme.toml`, live reload via View > Reload Theme)  
 
 ✅ Phase tests + `cargo check`/`cargo test` clean  
 
@@ -22,12 +23,11 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 ✅ `rustcraft-git`: init, status, diff, stage, commit, branches, checkout, pull, push, history  
 ✅ Git tool window (changes, diffs, stage/unstage, commit, history, branches, checkout, pull/push) and status-bar branch indicator  
 
-## Phase 3 - Editor engine (in progress)
+## Phase 3 - Editor engine (complete)
 
 ✅ Document model (rope buffer), multi-tab editing, save/reload, external change detection  
-
-- [ ] Syntax highlighting, line numbers, search & replace
-- [ ] Diagnostics underlines and problems navigation
+✅ Syntax highlighting (RustCraft code view), line numbers, search & replace  
+✅ Diagnostics underlines and problems navigation  
 
 ## Phase 4 - Rust language integration (planned)
 

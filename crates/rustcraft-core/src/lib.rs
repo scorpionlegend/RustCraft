@@ -10,6 +10,7 @@ pub mod error;
 pub mod events;
 pub mod permissions;
 pub mod recents;
+pub mod theme;
 pub mod tools;
 
 pub use error::CoreError;

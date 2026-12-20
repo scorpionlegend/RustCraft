@@ -11,13 +11,16 @@ use std::{
     sync::Arc,
 };
 
-use slint::{ModelRc, VecModel, Weak};
+use slint::{ComponentHandle, Model, ModelRc, VecModel, Weak};
 use tokio::{runtime::Handle, task::JoinHandle};
 
 use rustcraft_cargo::{
     CargoDiagnostic, CargoEvent, CargoRequest, CargoRunner, CargoSubcommand, DiagnosticSeverity,
 };
-use rustcraft_core::{permissions::PermissionManager, recents::RecentProjects};
+use rustcraft_core::{
+    permissions::PermissionManager, recents::RecentProjects, theme::{ThemeConfig, parse_hex_color},
+};
+use rustcraft_editor::{EditorSession, SearchOptions, TokenKind, highlight_rust};
 use rustcraft_git::GitRepo;
 use rustcraft_project::{
     ARCHIVE_EXTENSION, CreateProjectRequest, EngineArch, ProjectCategory, RustProject,
@@ -25,8 +28,9 @@ use rustcraft_project::{
 };
 
 use crate::{
-    App, CategoryInfo, ChatMessage, DiagnosticItem, EditorTab, ExplorerEntry, GitBranchItem,
-    GitCommitItem, GitFileItem, MenuItemData,
+    App, CategoryInfo, ChatMessage, CodeSpan, DiagnosticItem, EditorCommand, EditorTab,
+    ExplorerEntry, GitBranchItem, GitCommitItem, GitFileItem, MenuItemData, SelectionRect, Theme,
+    UnderlineRect,
     documents::{Document, DocumentSet, display_path},
     tree_view::{TreeViewState, visible_entries},
 };
@@ -42,6 +46,16 @@ impl AppController {
             .as_deref()
             .map(|path| RecentProjects::load(path).unwrap_or_default())
             .unwrap_or_default();
+
+        let theme_path =
+            ThemeConfig::default_path().unwrap_or_else(|| PathBuf::from("theme.toml"));
+        let theme = ThemeConfig::load(&theme_path).unwrap_or_default();
+        if !theme_path.exists() {
+            // Write the defaults so users can discover and edit every key.
+            let _ = theme.save(&theme_path);
+        }
+        let syntax = SyntaxPalette::from_config(&theme);
+
         let inner = Rc::new(Inner {
             ui,
             runtime,
@@ -56,9 +70,13 @@ impl AppController {
             recents_path,
             git: RefCell::new(None),
             watcher_timer: RefCell::new(None),
+            theme: RefCell::new(theme),
+            syntax: RefCell::new(syntax),
+            theme_path,
         });
         inner.initialize();
         wire(&inner);
+        inner.apply_theme_to_ui();
     }
 }
 
@@ -77,6 +95,9 @@ struct Inner {
     git: RefCell<Option<GitRepo>>,
     /// Repeating timer that detects external file changes.
     watcher_timer: RefCell<Option<slint::Timer>>,
+    theme: RefCell<ThemeConfig>,
+    syntax: RefCell<SyntaxPalette>,
+    theme_path: PathBuf,
 }
 
 fn wire(inner: &Rc<Inner>) {
@@ -100,7 +121,32 @@ fn wire(inner: &Rc<Inner>) {
     ui.on_tab_closed(move |index| this.close_tab(index));
 
     let this = inner.clone();
-    ui.on_text_edited(move |index, text| this.on_text_edited(index, text.as_str()));
+    ui.on_editor_command(move |command, text, extend| {
+        this.handle_editor_command(command, text.as_str(), extend)
+    });
+
+    let this = inner.clone();
+    ui.on_pointer_pressed(move |x, y, char_width, line_height| {
+        this.handle_pointer_pressed(x, y, char_width, line_height)
+    });
+
+    let this = inner.clone();
+    ui.on_find_next_requested(move || this.find_move(true));
+
+    let this = inner.clone();
+    ui.on_find_prev_requested(move || this.find_move(false));
+
+    let this = inner.clone();
+    ui.on_find_replace_requested(move || this.find_replace());
+
+    let this = inner.clone();
+    ui.on_find_replace_all_requested(move || this.find_replace_all());
+
+    let this = inner.clone();
+    ui.on_find_close_requested(move || this.update_ui(|ui| ui.set_find_visible(false)));
+
+    let this = inner.clone();
+    ui.on_find_query_changed(move |_text| this.update_find_info());
 
     let this = inner.clone();
     ui.on_save_requested(move || this.save_active());
@@ -124,7 +170,12 @@ fn wire(inner: &Rc<Inner>) {
     ui.on_format_requested(move || this.start_cargo(CargoSubcommand::Fmt));
 
     let this = inner.clone();
-    ui.on_problem_activated(move |file, line| this.open_problem(file.as_str(), line));
+    ui.on_problem_activated(move |file, line, column| {
+        this.open_problem(file.as_str(), line, column)
+    });
+
+    let this = inner.clone();
+    ui.on_problems_changed(move || this.refresh_code_view());
 
     let this = inner.clone();
     ui.on_open_project_requested(move || this.open_project_dialog());
@@ -566,6 +617,36 @@ impl Inner {
         });
     }
 
+    fn apply_theme_to_ui(&self) {
+        let theme = self.theme.borrow().clone();
+        self.update_ui(move |ui| apply_theme_colors(ui, &theme));
+    }
+
+    /// Re-read `theme.toml` and apply it live (View > Reload Theme).
+    fn reload_theme(&self) {
+        match ThemeConfig::load(&self.theme_path) {
+            Ok(theme) => {
+                let invalid = theme.invalid_colors();
+                *self.syntax.borrow_mut() = SyntaxPalette::from_config(&theme);
+                *self.theme.borrow_mut() = theme.clone();
+                self.update_ui(move |ui| apply_theme_colors(ui, &theme));
+                self.refresh_code_view();
+                if invalid.is_empty() {
+                    self.set_status(&format!(
+                        "Theme reloaded from {}",
+                        self.theme_path.display()
+                    ));
+                } else {
+                    self.set_status(&format!(
+                        "Theme reloaded; invalid colors: {}",
+                        invalid.join(", ")
+                    ));
+                }
+            }
+            Err(err) => self.set_status(&format!("Cannot load theme: {err}")),
+        }
+    }
+
     fn open_bundle_dialog(&self) {
         let Some(file) = rfd::FileDialog::new()
             .set_title("Open RustCraft project bundle")
@@ -685,25 +766,15 @@ impl Inner {
                 )
             })
             .collect();
-        let texts = documents
-            .documents()
-            .iter()
-            .map(|document| document.text())
-            .collect();
         let active = documents.active();
         let active_file = active
             .map(|document| display_path(root.as_deref(), &document.path))
             .unwrap_or_default();
-        let active_path = active
-            .map(|document| document.path.to_string_lossy().into_owned())
-            .unwrap_or_default();
 
         DocumentSnapshot {
             tabs,
-            texts,
             active_tab: documents.active_index() as i32,
             active_file,
-            active_path,
             has_document: active.is_some(),
             modified: active.map(|document| document.modified).unwrap_or(false),
         }
@@ -712,20 +783,7 @@ impl Inner {
     fn refresh_documents(&self) {
         let snapshot = self.document_snapshot();
         self.update_ui(move |ui| apply_document_snapshot(ui, snapshot));
-    }
-
-    /// Recreate the editor surface: clearing the active path now and restoring
-    /// the snapshot on the next event-loop iteration guarantees the text widget
-    /// is rebuilt with the new buffer (after undo, reload, replace-all, ...).
-    fn refresh_documents_forced(&self) {
-        self.update_ui(|ui| ui.set_active_document_path("".into()));
-        let snapshot = self.document_snapshot();
-        let ui_weak = self.ui.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                apply_document_snapshot(&ui, snapshot);
-            }
-        });
+        self.refresh_code_view();
     }
 
     /// Update tabs and the modified flag without touching the editor text
@@ -768,13 +826,377 @@ impl Inner {
         self.refresh_documents();
     }
 
-    fn on_text_edited(&self, index: i32, text: &str) {
-        if index >= 0 {
-            self.documents
-                .borrow_mut()
-                .update_text_at(index as usize, text);
+    fn handle_editor_command(&self, command: EditorCommand, text: &str, extend: bool) {
+        match command {
+            EditorCommand::Find => {
+                self.open_find();
+                return;
+            }
+            EditorCommand::Escape => {
+                self.update_ui(|ui| ui.set_find_visible(false));
+                return;
+            }
+            EditorCommand::Copy | EditorCommand::Cut | EditorCommand::Paste => {
+                self.handle_clipboard(command);
+                return;
+            }
+            _ => {}
         }
+
+        let is_edit = matches!(
+            command,
+            EditorCommand::Insert
+                | EditorCommand::InsertNewline
+                | EditorCommand::Tab
+                | EditorCommand::Backspace
+                | EditorCommand::DeleteForward
+                | EditorCommand::Undo
+                | EditorCommand::Redo
+        );
+
+        {
+            let mut documents = self.documents.borrow_mut();
+            let Some(document) = documents.active_mut() else {
+                return;
+            };
+            let session = &mut document.session;
+            match command {
+                EditorCommand::Insert => session.insert_text(text),
+                EditorCommand::InsertNewline => session.insert_newline(),
+                EditorCommand::Tab => session.insert_text("    "),
+                EditorCommand::Backspace => session.backspace(),
+                EditorCommand::DeleteForward => session.delete_forward(),
+                EditorCommand::MoveLeft => session.move_left(extend),
+                EditorCommand::MoveRight => session.move_right(extend),
+                EditorCommand::MoveUp => session.move_up(extend),
+                EditorCommand::MoveDown => session.move_down(extend),
+                EditorCommand::MoveHome => session.move_home(extend),
+                EditorCommand::MoveEnd => session.move_end(extend),
+                EditorCommand::PageUp => session.move_page(20, false, extend),
+                EditorCommand::PageDown => session.move_page(20, true, extend),
+                EditorCommand::DocumentStart => session.move_document_start(extend),
+                EditorCommand::DocumentEnd => session.move_document_end(extend),
+                EditorCommand::SelectAll => session.select_all(),
+                EditorCommand::Undo => {
+                    session.undo();
+                }
+                EditorCommand::Redo => {
+                    session.redo();
+                }
+                _ => {}
+            }
+            if is_edit {
+                document.modified = true;
+            }
+        }
+
+        self.refresh_code_view();
+        if is_edit {
+            self.refresh_tab_strip();
+        }
+    }
+
+    fn handle_pointer_pressed(&self, x: f32, y: f32, char_width: f32, line_height: f32) {
+        if char_width <= 0.0 || line_height <= 0.0 {
+            return;
+        }
+        let line = (y.max(0.0) / line_height) as usize;
+        let column = ((x.max(0.0) - 8.0).max(0.0) / char_width) as usize;
+        {
+            let mut documents = self.documents.borrow_mut();
+            let Some(document) = documents.active_mut() else {
+                return;
+            };
+            document.session.move_to_line_col(line, column, false);
+        }
+        self.refresh_code_view();
+    }
+
+    fn handle_clipboard(&self, command: EditorCommand) {
+        let selected = self
+            .documents
+            .borrow()
+            .active()
+            .and_then(|document| document.session.selected_text());
+        match command {
+            EditorCommand::Copy => match selected {
+                Some(text) => set_clipboard(&text),
+                None => self.set_status("Nothing selected"),
+            },
+            EditorCommand::Cut => match selected {
+                Some(text) => {
+                    set_clipboard(&text);
+                    self.apply_session(|session| {
+                        session.delete_selection();
+                    });
+                }
+                None => self.set_status("Nothing selected"),
+            },
+            EditorCommand::Paste => match get_clipboard() {
+                Some(text) => self.apply_session(|session| session.insert_text(&text)),
+                None => self.set_status("Clipboard is empty"),
+            },
+            _ => {}
+        }
+    }
+
+    fn apply_session(&self, command: impl FnOnce(&mut EditorSession)) {
+        {
+            let mut documents = self.documents.borrow_mut();
+            let Some(document) = documents.active_mut() else {
+                return;
+            };
+            command(&mut document.session);
+            document.modified = true;
+        }
+        self.refresh_code_view();
         self.refresh_tab_strip();
+    }
+
+    fn open_find(&self) {
+        self.update_ui(|ui| ui.set_find_visible(true));
+        self.update_find_info();
+    }
+
+    fn find_options(&self) -> SearchOptions {
+        let case_sensitive = self
+            .ui
+            .upgrade()
+            .map(|ui| ui.get_find_case_sensitive())
+            .unwrap_or(false);
+        SearchOptions {
+            case_sensitive,
+            whole_word: false,
+        }
+    }
+
+    fn current_find_query(&self) -> String {
+        self.ui
+            .upgrade()
+            .map(|ui| ui.get_find_query().to_string())
+            .unwrap_or_default()
+    }
+
+    fn update_find_info(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let query = ui.get_find_query().to_string();
+        let options = SearchOptions {
+            case_sensitive: ui.get_find_case_sensitive(),
+            whole_word: false,
+        };
+        let count = self
+            .documents
+            .borrow()
+            .active()
+            .map(|document| document.session.document().find_all(&query, options).len())
+            .unwrap_or(0);
+        let info = if query.is_empty() {
+            String::new()
+        } else {
+            format!("{count} match{}", if count == 1 { "" } else { "es" })
+        };
+        ui.set_find_info(info.into());
+    }
+
+    fn find_move(&self, forward: bool) {
+        let query = self.current_find_query();
+        if query.is_empty() {
+            self.update_find_info();
+            return;
+        }
+        let options = self.find_options();
+        {
+            let mut documents = self.documents.borrow_mut();
+            let Some(document) = documents.active_mut() else {
+                return;
+            };
+            let session = &mut document.session;
+            let from = session.caret();
+            let found = if forward {
+                session.document().find_next(&query, options, from)
+            } else {
+                session.document().find_prev(&query, options, from)
+            };
+            if let Some(found) = found {
+                session.select_range(found.start, found.end);
+            }
+        }
+        self.refresh_code_view();
+    }
+
+    fn find_replace(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let query = ui.get_find_query().to_string();
+        let replacement = ui.get_replace_query().to_string();
+        let options = SearchOptions {
+            case_sensitive: ui.get_find_case_sensitive(),
+            whole_word: false,
+        };
+        drop(ui);
+        if query.is_empty() {
+            return;
+        }
+        {
+            let mut documents = self.documents.borrow_mut();
+            let Some(document) = documents.active_mut() else {
+                return;
+            };
+            let session = &mut document.session;
+            let selection_matches = session
+                .selected_text()
+                .map(|text| {
+                    if options.case_sensitive {
+                        text == query
+                    } else {
+                        text.eq_ignore_ascii_case(&query)
+                    }
+                })
+                .unwrap_or(false);
+            if selection_matches {
+                session.insert_text(&replacement);
+                document.modified = true;
+            }
+        }
+        self.refresh_code_view();
+        self.refresh_tab_strip();
+        self.find_move(true);
+    }
+
+    fn find_replace_all(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let query = ui.get_find_query().to_string();
+        let replacement = ui.get_replace_query().to_string();
+        let options = SearchOptions {
+            case_sensitive: ui.get_find_case_sensitive(),
+            whole_word: false,
+        };
+        drop(ui);
+        if query.is_empty() {
+            return;
+        }
+        let count = {
+            let mut documents = self.documents.borrow_mut();
+            let Some(document) = documents.active_mut() else {
+                return;
+            };
+            let count = document
+                .session
+                .document_mut()
+                .replace_all(&query, &replacement, options);
+            if count > 0 {
+                document.modified = true;
+            }
+            count
+        };
+        self.refresh_code_view();
+        self.refresh_tab_strip();
+        self.update_find_info();
+        self.set_status(&format!("Replaced {count} occurrence(s)"));
+    }
+
+    /// Rebuild the highlighted code models from the active document.
+    fn refresh_code_view(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let documents = self.documents.borrow();
+        let Some(document) = documents.active() else {
+            drop(documents);
+            ui.set_code_spans(ModelRc::new(VecModel::from(Vec::<CodeSpan>::new())));
+            ui.set_code_selections(ModelRc::new(VecModel::from(Vec::<SelectionRect>::new())));
+            ui.set_code_underlines(ModelRc::new(VecModel::from(Vec::<UnderlineRect>::new())));
+            ui.set_code_line_numbers(ModelRc::new(VecModel::from(
+                Vec::<slint::SharedString>::new(),
+            )));
+            ui.set_caret_line(0);
+            ui.set_caret_column(0);
+            ui.set_current_line(0);
+            ui.set_max_column(0);
+            return;
+        };
+
+        let palette = self.syntax.borrow().clone();
+        let session = &document.session;
+        let spans: Vec<CodeSpan> = highlight_rust(&document.text())
+            .into_iter()
+            .map(|span| CodeSpan {
+                text: span.text.into(),
+                color: palette.color(span.kind),
+                line: span.line as i32,
+                column: span.column as i32,
+            })
+            .collect();
+        let max_column = spans
+            .iter()
+            .map(|span| span.column as usize + span.text.chars().count())
+            .max()
+            .unwrap_or(0) as i32;
+        let selections: Vec<SelectionRect> = session
+            .selection_line_ranges()
+            .into_iter()
+            .map(|(line, start, end)| SelectionRect {
+                line: line as i32,
+                start_column: start as i32,
+                end_column: end as i32,
+            })
+            .collect();
+        let line_numbers: Vec<slint::SharedString> = (1..=session.document().len_lines())
+            .map(|number| number.to_string().into())
+            .collect();
+        let underlines: Vec<UnderlineRect> = {
+            let project_root = self
+                .project
+                .borrow()
+                .as_ref()
+                .map(|project| project.root().to_path_buf());
+            ui.get_problems()
+                .iter()
+                .filter_map(|problem| {
+                    if !problem_matches_path(
+                        problem.file.as_str(),
+                        &document.path,
+                        project_root.as_deref(),
+                    ) {
+                        return None;
+                    }
+                    let line = (problem.line.max(1) - 1) as usize;
+                    let column = (problem.column.max(1) - 1) as usize;
+                    let line_chars: Vec<char> = session
+                        .document()
+                        .line(line)
+                        .trim_end_matches(['\n', '\r'])
+                        .chars()
+                        .collect();
+                    if column > line_chars.len() {
+                        return None;
+                    }
+                    let mut end = column;
+                    while end < line_chars.len()
+                        && (line_chars[end].is_alphanumeric() || line_chars[end] == '_')
+                    {
+                        end += 1;
+                    }
+                    if end == column {
+                        end = (column + 1).min(line_chars.len().max(column + 1));
+                    }
+                    Some(UnderlineRect {
+                        line: line as i32,
+                        start_column: column as i32,
+                        end_column: end as i32,
+                        severity: problem.severity,
+                    })
+                })
+                .collect()
+        };
+        let (caret_line, caret_column) = session.caret_line_col();
+        drop(documents);
+
+        ui.set_code_spans(ModelRc::new(VecModel::from(spans)));
+        ui.set_code_selections(ModelRc::new(VecModel::from(selections)));
+        ui.set_code_underlines(ModelRc::new(VecModel::from(underlines)));
+        ui.set_code_line_numbers(ModelRc::new(VecModel::from(line_numbers)));
+        ui.set_caret_line(caret_line as i32);
+        ui.set_caret_column(caret_column as i32);
+        ui.set_current_line(caret_line as i32);
+        ui.set_max_column(max_column);
     }
 
     fn save_active(&self) {
@@ -792,22 +1214,23 @@ impl Inner {
 
     fn undo_document(&self) {
         if self.documents.borrow_mut().undo_active() {
+            self.refresh_code_view();
             self.refresh_tab_strip();
-            self.refresh_documents_forced();
         }
     }
 
     fn redo_document(&self) {
         if self.documents.borrow_mut().redo_active() {
+            self.refresh_code_view();
             self.refresh_tab_strip();
-            self.refresh_documents_forced();
         }
     }
 
     fn reload_document(&self) {
         match self.documents.borrow_mut().reload_active() {
             Ok(Some(path)) => {
-                self.refresh_documents_forced();
+                self.refresh_code_view();
+                self.refresh_tab_strip();
                 self.set_status(&format!("Reloaded {}", path.display()));
             }
             Ok(None) => self.set_status("No file open"),
@@ -822,7 +1245,8 @@ impl Inner {
             return;
         }
         if !changes.reloaded.is_empty() {
-            self.refresh_documents_forced();
+            self.refresh_code_view();
+            self.refresh_tab_strip();
         }
         let mut parts = Vec::new();
         if !changes.reloaded.is_empty() {
@@ -843,12 +1267,39 @@ impl Inner {
         self.set_status(&format!("External change: {}", parts.join("; ")));
     }
 
-    fn open_problem(&self, file: &str, line: i32) {
+    fn open_problem(&self, file: &str, line: i32, column: i32) {
         if file.is_empty() {
             self.set_status("This problem has no source location");
             return;
         }
         self.open_file(Path::new(file));
+        {
+            let mut documents = self.documents.borrow_mut();
+            if let Some(document) = documents.active_mut() {
+                let session = &mut document.session;
+                let line_index = (line.max(1) - 1) as usize;
+                let column_index = (column.max(1) - 1) as usize;
+                let line_chars: Vec<char> = session
+                    .document()
+                    .line(line_index)
+                    .trim_end_matches(['\n', '\r'])
+                    .chars()
+                    .collect();
+                let mut end = column_index;
+                while end < line_chars.len()
+                    && (line_chars[end].is_alphanumeric() || line_chars[end] == '_')
+                {
+                    end += 1;
+                }
+                if end == column_index {
+                    end = (column_index + 1).min(line_chars.len().max(column_index + 1));
+                }
+                let start = session.document().line_col_to_char(line_index, column_index);
+                let end = session.document().line_col_to_char(line_index, end);
+                session.select_range(start, end);
+            }
+        }
+        self.refresh_code_view();
         self.set_status(&format!("{file}:{line}"));
     }
 
@@ -1041,13 +1492,15 @@ impl Inner {
                 item("Copy", "Ctrl+C", "copy", false),
                 item("Paste", "Ctrl+V", "paste", false),
                 separator(),
-                item("Find…", "Ctrl+F", "find", false),
-                item("Replace…", "Ctrl+H", "replace", false),
+                item("Find…", "Ctrl+F", "find", true),
+                item("Replace…", "Ctrl+H", "replace", true),
             ],
             2 => vec![
                 item("Toggle Explorer", "", "toggle-explorer", true),
                 item("Toggle Bottom Panel", "", "toggle-bottom", true),
                 item("Toggle AI Panel", "", "toggle-ai", true),
+                separator(),
+                item("Reload Theme", "", "reload-theme", true),
             ],
             3 => vec![
                 item("Build", "Ctrl+B", "build", has_project && !running),
@@ -1086,6 +1539,7 @@ impl Inner {
             "undo" => self.undo_document(),
             "redo" => self.redo_document(),
             "reload" => self.reload_document(),
+            "find" | "replace" => self.open_find(),
             "clear-recents" => {
                 self.recents.borrow_mut().clear();
                 if let Some(path) = &self.recents_path {
@@ -1109,6 +1563,7 @@ impl Inner {
                 self.update_ui(|ui| ui.set_bottom_visible(!ui.get_bottom_visible()))
             }
             "toggle-ai" => self.update_ui(|ui| ui.set_ai_visible(!ui.get_ai_visible())),
+            "reload-theme" => self.reload_theme(),
             "build" => self.start_cargo(CargoSubcommand::Build),
             "check" => self.start_cargo(CargoSubcommand::Check),
             "test" => self.start_cargo(CargoSubcommand::Test),
@@ -1143,6 +1598,33 @@ impl Inner {
     }
 }
 
+/// Whether a diagnostic file path refers to the active document.
+fn problem_matches_path(problem_file: &str, active_path: &Path, project_root: Option<&Path>) -> bool {
+    if problem_file.is_empty() {
+        return false;
+    }
+    let candidate = Path::new(problem_file);
+    let resolved = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else if let Some(root) = project_root {
+        root.join(candidate)
+    } else {
+        candidate.to_path_buf()
+    };
+    if resolved == active_path {
+        return true;
+    }
+    match (std::fs::canonicalize(&resolved), std::fs::canonicalize(active_path)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => {
+            let normalize = |path: &Path| path.to_string_lossy().replace('\\', "/").to_lowercase();
+            let a = normalize(&resolved);
+            let b = normalize(active_path);
+            a == b || b.ends_with(&a) || a.ends_with(&b)
+        }
+    }
+}
+
 fn diagnostic_to_ui(diagnostic: &CargoDiagnostic) -> DiagnosticItem {
     DiagnosticItem {
         file: diagnostic
@@ -1152,6 +1634,7 @@ fn diagnostic_to_ui(diagnostic: &CargoDiagnostic) -> DiagnosticItem {
             .unwrap_or_default()
             .into(),
         line: diagnostic.line.unwrap_or(0) as i32,
+        column: diagnostic.column.unwrap_or(0) as i32,
         severity: match diagnostic.severity {
             DiagnosticSeverity::Error => 0,
             DiagnosticSeverity::Warning => 1,
@@ -1171,10 +1654,8 @@ fn diagnostic_to_ui(diagnostic: &CargoDiagnostic) -> DiagnosticItem {
 struct DocumentSnapshot {
     /// (title, absolute path, modified)
     tabs: Vec<(String, String, bool)>,
-    texts: Vec<String>,
     active_tab: i32,
     active_file: String,
-    active_path: String,
     has_document: bool,
     modified: bool,
 }
@@ -1189,12 +1670,9 @@ fn apply_document_snapshot(ui: &App, snapshot: DocumentSnapshot) {
             modified,
         })
         .collect();
-    let texts: Vec<slint::SharedString> = snapshot.texts.into_iter().map(Into::into).collect();
     ui.set_tabs(ModelRc::new(VecModel::from(tabs)));
-    ui.set_document_texts(ModelRc::new(VecModel::from(texts)));
     ui.set_active_tab(snapshot.active_tab);
     ui.set_active_file(snapshot.active_file.into());
-    ui.set_active_document_path(snapshot.active_path.into());
     ui.set_has_document(snapshot.has_document);
     ui.set_document_modified(snapshot.modified);
 }
@@ -1288,4 +1766,103 @@ fn push_snapshot(
         ui.set_problems(ModelRc::new(VecModel::from(problems)));
         ui.set_test_output(tests.into());
     });
+}
+
+/// Resolve `value` as a color, falling back to `fallback` when invalid.
+fn color_of(value: &str, fallback: &str) -> slint::Color {
+    let (r, g, b) = parse_hex_color(value)
+        .or_else(|| parse_hex_color(fallback))
+        .unwrap_or((0xd7, 0xda, 0xe0));
+    slint::Color::from_rgb_u8(r, g, b)
+}
+
+/// Syntax colors resolved from the editable theme.
+#[derive(Clone)]
+struct SyntaxPalette {
+    comment: slint::Color,
+    keyword: slint::Color,
+    type_name: slint::Color,
+    function: slint::Color,
+    macro_name: slint::Color,
+    string: slint::Color,
+    number: slint::Color,
+    lifetime: slint::Color,
+    attribute: slint::Color,
+    operator: slint::Color,
+    punctuation: slint::Color,
+    identifier: slint::Color,
+}
+
+impl SyntaxPalette {
+    fn from_config(config: &ThemeConfig) -> Self {
+        let defaults = ThemeConfig::default();
+        let syntax = &config.syntax;
+        let default = &defaults.syntax;
+        Self {
+            comment: color_of(&syntax.comment, &default.comment),
+            keyword: color_of(&syntax.keyword, &default.keyword),
+            type_name: color_of(&syntax.type_name, &default.type_name),
+            function: color_of(&syntax.function, &default.function),
+            macro_name: color_of(&syntax.macro_name, &default.macro_name),
+            string: color_of(&syntax.string, &default.string),
+            number: color_of(&syntax.number, &default.number),
+            lifetime: color_of(&syntax.lifetime, &default.lifetime),
+            attribute: color_of(&syntax.attribute, &default.attribute),
+            operator: color_of(&syntax.operator, &default.operator),
+            punctuation: color_of(&syntax.punctuation, &default.punctuation),
+            identifier: color_of(&syntax.identifier, &default.identifier),
+        }
+    }
+
+    fn color(&self, kind: TokenKind) -> slint::Color {
+        match kind {
+            TokenKind::Comment => self.comment,
+            TokenKind::Keyword => self.keyword,
+            TokenKind::Type => self.type_name,
+            TokenKind::Function => self.function,
+            TokenKind::Macro => self.macro_name,
+            TokenKind::String | TokenKind::Char => self.string,
+            TokenKind::Number => self.number,
+            TokenKind::Lifetime => self.lifetime,
+            TokenKind::Attribute => self.attribute,
+            TokenKind::Operator => self.operator,
+            TokenKind::Punctuation => self.punctuation,
+            TokenKind::Identifier => self.identifier,
+        }
+    }
+}
+
+/// Copy a [`ThemeConfig`] into the Slint `Theme` global.
+fn apply_theme_colors(ui: &App, theme: &ThemeConfig) {
+    let defaults = ThemeConfig::default();
+    let colors = &theme.ui;
+    let default = &defaults.ui;
+    let global = ui.global::<Theme>();
+    global.set_bg(color_of(&colors.background, &default.background));
+    global.set_panel(color_of(&colors.panel, &default.panel));
+    global.set_panel_alt(color_of(&colors.panel_alt, &default.panel_alt));
+    global.set_border(color_of(&colors.border, &default.border));
+    global.set_hover(color_of(&colors.hover, &default.hover));
+    global.set_selection(color_of(&colors.selection, &default.selection));
+    global.set_text(color_of(&colors.text, &default.text));
+    global.set_text_muted(color_of(&colors.text_muted, &default.text_muted));
+    global.set_text_faint(color_of(&colors.text_faint, &default.text_faint));
+    global.set_accent(color_of(&colors.accent, &default.accent));
+    global.set_accent_soft(color_of(&colors.accent_soft, &default.accent_soft));
+    global.set_success(color_of(&colors.success, &default.success));
+    global.set_warning(color_of(&colors.warning, &default.warning));
+    global.set_error(color_of(&colors.error, &default.error));
+    global.set_info(color_of(&colors.info, &default.info));
+    global.set_overlay(color_of(&colors.overlay, &default.overlay));
+}
+
+fn set_clipboard(text: &str) {
+    if let Ok(mut clipboard) = arboard::Clipboard::new() {
+        let _ = clipboard.set_text(text.to_string());
+    }
+}
+
+fn get_clipboard() -> Option<String> {
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    clipboard.get_text().ok()
 }

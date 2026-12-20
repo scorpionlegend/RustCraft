@@ -3,26 +3,26 @@
 
 export global Theme {
     // Surfaces
-    out property <color> bg: #1b1c20;
-    out property <color> panel: #24262b;
-    out property <color> panel-alt: #1f2126;
-    out property <color> border: #34373e;
-    out property <color> hover: #2e3138;
-    out property <color> selection: #333a4a;
-    out property <color> overlay: #121317;
+    in-out property <color> bg: #1b1c20;
+    in-out property <color> panel: #24262b;
+    in-out property <color> panel-alt: #1f2126;
+    in-out property <color> border: #34373e;
+    in-out property <color> hover: #2e3138;
+    in-out property <color> selection: #333a4a;
+    in-out property <color> overlay: #121317;
 
     // Text
-    out property <color> text: #d7dae0;
-    out property <color> text-muted: #8b909b;
-    out property <color> text-faint: #626771;
+    in-out property <color> text: #d7dae0;
+    in-out property <color> text-muted: #8b909b;
+    in-out property <color> text-faint: #626771;
 
     // Accents
-    out property <color> accent: #e8a33d;
-    out property <color> accent-soft: #3d3222;
-    out property <color> success: #6fbf73;
-    out property <color> warning: #e0b34d;
-    out property <color> error: #e5534b;
-    out property <color> info: #58a6d6;
+    in-out property <color> accent: #e8a33d;
+    in-out property <color> accent-soft: #3d3222;
+    in-out property <color> success: #6fbf73;
+    in-out property <color> warning: #e0b34d;
+    in-out property <color> error: #e5534b;
+    in-out property <color> info: #58a6d6;
 
     // Metrics
     out property <length> status-height: 24px;
@@ -33,3 +33,4 @@ export global Theme {
     out property <length> font-size-small: 12px;
     out property <string> mono-font: "Consolas";
 }
+

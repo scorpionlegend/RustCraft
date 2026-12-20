@@ -1,0 +1,259 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { CodeSpan, EditorCommand, SelectionRect, UnderlineRect } from "../types.slint";
+
+// RustCraft's code view: syntax highlighted spans, line numbers, caret and
+// selection, rendered from Rust models. Keyboard input is translated to
+// semantic EditorCommand values; Rust owns the document and returns updated
+// models.
+export component CodeView inherits Rectangle {
+    in property <[CodeSpan]> spans;
+    in property <[SelectionRect]> selections;
+    in property <[UnderlineRect]> underlines;
+    in property <[string]> line-numbers;
+    in property <int> caret-line: 0;
+    in property <int> caret-column: 0;
+    in property <int> current-line: 0;
+    in property <int> max-column: 0;
+    in property <length> gutter-width: 56px;
+
+    callback editor-command(EditorCommand, string, bool);
+    callback pointer-pressed(length, length, length, length);
+
+    measure := Text {
+        text: "0000000000";
+        font-family: Theme.mono-font;
+        font-size: 13px;
+        visible: false;
+    }
+    out property <length> char-width: measure.preferred-width / 10;
+    out property <length> line-height: measure.preferred-height;
+
+    background: Theme.bg;
+    clip: true;
+
+    focus := FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-pressed(event) => {
+            if (event.modifiers.control) {
+                if (event.text == "a") {
+                    root.editor-command(EditorCommand.SelectAll, "", false);
+                    return EventResult.accept;
+                }
+                if (event.text == "c") {
+                    root.editor-command(EditorCommand.Copy, "", false);
+                    return EventResult.accept;
+                }
+                if (event.text == "x") {
+                    root.editor-command(EditorCommand.Cut, "", false);
+                    return EventResult.accept;
+                }
+                if (event.text == "v") {
+                    root.editor-command(EditorCommand.Paste, "", false);
+                    return EventResult.accept;
+                }
+                if (event.text == "z") {
+                    root.editor-command(EditorCommand.Undo, "", false);
+                    return EventResult.accept;
+                }
+                if (event.text == "y") {
+                    root.editor-command(EditorCommand.Redo, "", false);
+                    return EventResult.accept;
+                }
+                if (event.text == "f") {
+                    root.editor-command(EditorCommand.Find, "", false);
+                    return EventResult.accept;
+                }
+                return EventResult.reject;
+            }
+
+            if (event.text == Key.Escape) {
+                root.editor-command(EditorCommand.Escape, "", false);
+                return EventResult.accept;
+            }
+
+            if (event.text == Key.Backspace) {
+                root.editor-command(EditorCommand.Backspace, "", false);
+                return EventResult.accept;
+            }
+            if (event.text == Key.Delete) {
+                root.editor-command(EditorCommand.DeleteForward, "", false);
+                return EventResult.accept;
+            }
+            if (event.text == Key.LeftArrow) {
+                root.editor-command(EditorCommand.MoveLeft, "", event.modifiers.shift);
+                return EventResult.accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.editor-command(EditorCommand.MoveRight, "", event.modifiers.shift);
+                return EventResult.accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.editor-command(EditorCommand.MoveUp, "", event.modifiers.shift);
+                return EventResult.accept;
+            }
+            if (event.text == Key.DownArrow) {
+                root.editor-command(EditorCommand.MoveDown, "", event.modifiers.shift);
+                return EventResult.accept;
+            }
+            if (event.text == Key.Home) {
+                root.editor-command(EditorCommand.MoveHome, "", event.modifiers.shift);
+                return EventResult.accept;
+            }
+            if (event.text == Key.End) {
+                root.editor-command(EditorCommand.MoveEnd, "", event.modifiers.shift);
+                return EventResult.accept;
+            }
+            if (event.text == Key.PageUp) {
+                root.editor-command(EditorCommand.PageUp, "", event.modifiers.shift);
+                return EventResult.accept;
+            }
+            if (event.text == Key.PageDown) {
+                root.editor-command(EditorCommand.PageDown, "", event.modifiers.shift);
+                return EventResult.accept;
+            }
+            if (event.text == Key.Return) {
+                root.editor-command(EditorCommand.InsertNewline, "", false);
+                return EventResult.accept;
+            }
+            if (event.text == Key.Tab) {
+                root.editor-command(EditorCommand.Tab, "", false);
+                return EventResult.accept;
+            }
+
+            if (event.text != "") {
+                root.editor-command(EditorCommand.Insert, event.text, false);
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+
+    // Gutter: line numbers that follow the vertical scroll offset.
+    Rectangle {
+        x: 0;
+        width: root.gutter-width;
+        background: Theme.panel-alt;
+        clip: true;
+
+        for number[i] in root.line-numbers : Text {
+            y: scroll.content-y + i * root.line-height;
+            x: 0;
+            width: root.gutter-width - 10px;
+            height: root.line-height;
+            text: number;
+            color: Theme.text-faint;
+            font-family: Theme.mono-font;
+            font-size: 12px;
+            horizontal-alignment: right;
+    }
+    }
+
+    scroll := ScrollView {
+        x: root.gutter-width;
+        width: parent.width - root.gutter-width;
+        height: 100%;
+
+        content := Rectangle {
+            width: max(
+                scroll.visible-width,
+                8px + root.max-column * root.char-width + 32px
+            );
+            height: max(
+                scroll.visible-height,
+                root.line-numbers.length * root.line-height + 8px
+            );
+
+            // Current line background.
+            Rectangle {
+                y: root.current-line * root.line-height;
+                height: root.line-height;
+                background: #23252b;
+            }
+
+            // Selection.
+            for selection in root.selections : Rectangle {
+                x: 8px + selection.start-column * root.char-width;
+                y: selection.line * root.line-height;
+                width: (selection.end-column - selection.start-column) * root.char-width;
+                height: root.line-height;
+                background: #34415c;
+            }
+
+            // Diagnostic underlines.
+            for underline in root.underlines : Rectangle {
+                x: 8px + underline.start-column * root.char-width;
+                y: (underline.line + 1) * root.line-height - 2px;
+                width: max(1, underline.end-column - underline.start-column) * root.char-width;
+                height: 1px;
+                background: underline.severity == 0
+                    ? Theme.error
+                    : underline.severity == 1
+                        ? Theme.warning
+                        : Theme.info;
+            }
+
+            // Highlighted tokens.
+            for span in root.spans : Text {
+                x: 8px + span.column * root.char-width;
+                y: span.line * root.line-height;
+                height: root.line-height;
+                text: span.text;
+                color: span.color;
+                font-family: Theme.mono-font;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+
+            // Caret.
+            Rectangle {
+                x: 8px + root.caret-column * root.char-width;
+                y: root.caret-line * root.line-height;
+                width: 2px;
+                height: root.line-height;
+                background: Theme.accent;
+            }
+
+            // Pointer input.
+            TouchArea {
+                mouse-cursor: text;
+                clicked => {
+                    focus.focus();
+                    root.pointer-pressed(
+                        self.mouse-x,
+                        self.mouse-y,
+                        root.char-width,
+                        root.line-height
+                    );
+                }
+            }
+        }
+    }
+
+    // Keep the caret in view.
+    changed caret-line => {
+        if (root.caret-line * root.line-height < -scroll.content-y) {
+            scroll.content-y = -root.caret-line * root.line-height;
+        } else if ((root.caret-line + 1) * root.line-height > -scroll.content-y + scroll.visible-height) {
+            scroll.content-y = min(
+                0px,
+                scroll.visible-height - (root.caret-line + 1) * root.line-height
+            );
+        }
+    }
+
+    changed caret-column => {
+        if (8px + root.caret-column * root.char-width < -scroll.content-x) {
+            scroll.content-x = -(8px + root.caret-column * root.char-width);
+        } else if (8px + root.caret-column * root.char-width > -scroll.content-x + scroll.visible-width - 24px) {
+            scroll.content-x = min(
+                0px,
+                scroll.visible-width - 24px - 8px - root.caret-column * root.char-width
+            );
+        }
+    }
+
+    init => { focus.focus(); }
+}

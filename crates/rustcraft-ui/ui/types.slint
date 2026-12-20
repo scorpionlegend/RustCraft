@@ -16,10 +16,20 @@ export struct EditorTab {
 
 export struct DiagnosticItem {
     file: string,
+    // 1-based line and column as reported by rustc; 0 when unknown.
     line: int,
+    column: int,
     // 0 = error, 1 = warning, 2 = note/help
     severity: int,
     message: string,
+}
+
+export struct UnderlineRect {
+    line: int,
+    start-column: int,
+    end-column: int,
+    // 0 = error, 1 = warning, 2 = note/help
+    severity: int,
 }
 
 export struct ChatMessage {
@@ -33,6 +43,46 @@ export struct MenuItemData {
     shortcut: string,
     action: string,
     enabled: bool,
+}
+
+export struct CodeSpan {
+    text: string,
+    color: color,
+    line: int,
+    column: int,
+}
+
+export struct SelectionRect {
+    line: int,
+    start-column: int,
+    end-column: int,
+}
+
+// Semantic editing commands produced by the code view and handled in Rust.
+export enum EditorCommand {
+    Insert,
+    InsertNewline,
+    Tab,
+    Backspace,
+    DeleteForward,
+    MoveLeft,
+    MoveRight,
+    MoveUp,
+    MoveDown,
+    MoveHome,
+    MoveEnd,
+    PageUp,
+    PageDown,
+    DocumentStart,
+    DocumentEnd,
+    SelectAll,
+    Undo,
+    Redo,
+    Copy,
+    Cut,
+    Paste,
+    Find,
+    Escape,
 }
 
 export struct CategoryInfo {

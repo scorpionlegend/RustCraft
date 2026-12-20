@@ -12,7 +12,7 @@ export component BottomPanel inherits Rectangle {
     in-out property <int> active-tab: 0;
 
     callback tab-selected(int);
-    callback problem-activated(string, int);
+    callback problem-activated(string, int, int);
     callback close-requested();
 
     // Git tool window state, forwarded to GitPanel.
@@ -142,7 +142,7 @@ export component BottomPanel inherits Rectangle {
 
                 problem-touch := TouchArea {
                     mouse-cursor: pointer;
-                    clicked => { root.problem-activated(problem.file, problem.line); }
+                    clicked => { root.problem-activated(problem.file, problem.line, problem.column); }
                 }
             }
         }

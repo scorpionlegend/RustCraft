@@ -17,6 +17,7 @@ rustcraft-editor.workspace = true
 rustcraft-git.workspace = true
 rustcraft-project.workspace = true
 anyhow.workspace = true
+arboard = "3"
 rfd = "0.18"
 slint = "1.19"
 tokio.workspace = true
@@ -26,3 +27,4 @@ slint-build = "1.19"
 
 [dev-dependencies]
 tempfile = "3"
+

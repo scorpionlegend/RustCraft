@@ -1,7 +1,8 @@
 // RustCraft main window: the traditional IDE interface.
 
 import { Theme } from "theme.slint";
-import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem } from "types.slint";
+export { Theme } from "theme.slint";
+import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, EditorCommand } from "types.slint";
 import { MenuBar } from "widgets/menu_bar.slint";
 import { DropdownMenu } from "widgets/dropdown_menu.slint";
 import { IdeToolbar } from "widgets/toolbar.slint";
@@ -25,9 +26,20 @@ export component App inherits Window {
     in-out property <string> project-path: "";
     in-out property <[EditorTab]> tabs;
     in-out property <int> active-tab: 0;
-    in-out property <[string]> document-texts;
-    in-out property <string> active-document-path: "";
+    in-out property <[CodeSpan]> code-spans;
+    in-out property <[SelectionRect]> code-selections;
+    in-out property <[UnderlineRect]> code-underlines;
+    in-out property <[string]> code-line-numbers;
+    in-out property <int> caret-line: 0;
+    in-out property <int> caret-column: 0;
+    in-out property <int> current-line: 0;
+    in-out property <int> max-column: 0;
     in-out property <string> active-file: "";
+    in-out property <string> find-query: "";
+    in-out property <string> replace-query: "";
+    in-out property <bool> find-visible: false;
+    in-out property <bool> find-case-sensitive: false;
+    in-out property <string> find-info: "";
     in-out property <bool> has-document: false;
     in-out property <bool> document-modified: false;
     in-out property <string> output-text: "";
@@ -84,7 +96,17 @@ export component App inherits Window {
     callback entry-activated(string, bool);
     callback tab-selected(int);
     callback tab-closed(int);
-    callback text-edited(int, string);
+    callback editor-command(EditorCommand, string, bool);
+    callback pointer-pressed(length, length, length, length);
+    callback find-next-requested();
+    callback find-prev-requested();
+    callback find-replace-requested();
+    callback find-replace-all-requested();
+    callback find-close-requested();
+    callback find-query-changed(string);
+
+    // Recompute diagnostic underlines whenever the problems model changes.
+    changed problems => { root.problems-changed(); }
     callback save-requested();
     callback build-requested();
     callback check-requested();
@@ -92,7 +114,8 @@ export component App inherits Window {
     callback run-requested();
     callback stop-requested();
     callback format-requested();
-    callback problem-activated(string, int);
+    callback problem-activated(string, int, int);
+    callback problems-changed();
     callback chat-send(string);
     callback open-project-requested();
     callback refresh-requested();
@@ -167,15 +190,37 @@ export component App inherits Window {
                             vertical-stretch: 1;
                             tabs: root.tabs;
                             active-tab: root.active-tab;
-                            texts: root.document-texts;
-                            active-path: root.active-document-path;
+                            spans: root.code-spans;
+                            selections: root.code-selections;
+                            underlines: root.code-underlines;
+                            line-numbers: root.code-line-numbers;
+                            caret-line: root.caret-line;
+                            caret-column: root.caret-column;
+                            current-line: root.current-line;
+                            max-column: root.max-column;
                             file-path: root.active-file;
                             has-document: root.has-document;
                             modified: root.document-modified;
                             tab-selected(index) => { root.tab-selected(index); }
                             tab-closed(index) => { root.tab-closed(index); }
-                            text-edited(index, text) => { root.text-edited(index, text); }
                             save-requested => { root.save-requested(); }
+                            editor-command(command, text, extend) => {
+                                root.editor-command(command, text, extend);
+                            }
+                            pointer-pressed(x, y, char-width, line-height) => {
+                                root.pointer-pressed(x, y, char-width, line-height);
+                            }
+                            find-query <=> root.find-query;
+                            replace-query <=> root.replace-query;
+                            find-visible <=> root.find-visible;
+                            find-case-sensitive <=> root.find-case-sensitive;
+                            find-info: root.find-info;
+                            find-next-requested => { root.find-next-requested(); }
+                            find-prev-requested => { root.find-prev-requested(); }
+                            find-replace-requested => { root.find-replace-requested(); }
+                            find-replace-all-requested => { root.find-replace-all-requested(); }
+                            find-close-requested => { root.find-close-requested(); }
+                            find-query-changed(text) => { root.find-query-changed(text); }
                         }
 
                         if root.bottom-visible : HSplitHandle {
@@ -189,7 +234,7 @@ export component App inherits Window {
                             test-output: root.test-output;
                             active-tab: root.bottom-tab;
                             tab-selected(index) => { root.bottom-tab-selected(index); }
-                            problem-activated(file, line) => { root.problem-activated(file, line); }
+                            problem-activated(file, line, column) => { root.problem-activated(file, line, column); }
                             close-requested => { root.bottom-close-requested(); }
 
                             git-available: root.git-available;

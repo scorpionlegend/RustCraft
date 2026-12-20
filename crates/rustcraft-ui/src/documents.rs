@@ -1,7 +1,8 @@
 //! Open documents and tabs, independent of the UI framework.
 //!
-//! Each document wraps a rope-backed [`TextDocument`] and tracks the on-disk
-//! identity (modification time + length) so external changes can be detected.
+//! Each document wraps an [`EditorSession`] (rope buffer, caret, selection)
+//! and tracks the on-disk identity (modification time + length) so external
+//! changes can be detected.
 
 use std::{
     io,
@@ -9,7 +10,7 @@ use std::{
     time::SystemTime,
 };
 
-use rustcraft_editor::TextDocument;
+use rustcraft_editor::{EditorSession, TextDocument};
 
 /// Maximum file size the editor opens (larger files are rejected with a
 /// clear error instead of freezing the UI).
@@ -45,7 +46,7 @@ pub enum DiskState {
 #[derive(Debug)]
 pub struct Document {
     pub path: PathBuf,
-    pub buffer: TextDocument,
+    pub session: EditorSession,
     pub modified: bool,
     disk: Option<DiskStamp>,
     /// The file changed on disk while the buffer had unsaved edits.
@@ -66,7 +67,7 @@ impl Document {
         let disk = DiskStamp::read(&path).ok();
         Ok(Self {
             path,
-            buffer: TextDocument::from_text(&text),
+            session: EditorSession::new(TextDocument::from_text(&text)),
             modified: false,
             disk,
             disk_conflict: false,
@@ -83,12 +84,12 @@ impl Document {
 
     /// Current buffer contents.
     pub fn text(&self) -> String {
-        self.buffer.text()
+        self.session.text()
     }
 
     /// Write the buffer to disk and refresh the disk stamp.
     pub fn save(&mut self) -> io::Result<()> {
-        std::fs::write(&self.path, self.buffer.text())?;
+        std::fs::write(&self.path, self.session.text())?;
         self.modified = false;
         self.disk_conflict = false;
         self.disk = DiskStamp::read(&self.path).ok();
@@ -98,7 +99,7 @@ impl Document {
     /// Discard buffer changes and read the file again.
     pub fn reload(&mut self) -> io::Result<()> {
         let text = std::fs::read_to_string(&self.path)?;
-        self.buffer = TextDocument::from_text(&text);
+        self.session = EditorSession::new(TextDocument::from_text(&text));
         self.modified = false;
         self.disk_conflict = false;
         self.disk = DiskStamp::read(&self.path).ok();
@@ -187,14 +188,6 @@ impl DocumentSet {
         }
     }
 
-    /// Apply text reported by the editor surface to document `index`.
-    pub fn update_text_at(&mut self, index: usize, text: &str) {
-        if let Some(document) = self.documents.get_mut(index) {
-            document.buffer.apply_ui_text(text);
-            document.modified = true;
-        }
-    }
-
     /// Save the active document.
     pub fn save_active(&mut self) -> io::Result<Option<PathBuf>> {
         match self.documents.get_mut(self.active) {
@@ -219,18 +212,30 @@ impl DocumentSet {
 
     /// Undo in the active document; true when something changed.
     pub fn undo_active(&mut self) -> bool {
-        self.documents
-            .get_mut(self.active)
-            .map(|document| document.buffer.undo())
-            .unwrap_or(false)
+        match self.documents.get_mut(self.active) {
+            Some(document) => {
+                let changed = document.session.undo();
+                if changed {
+                    document.modified = true;
+                }
+                changed
+            }
+            None => false,
+        }
     }
 
     /// Redo in the active document; true when something changed.
     pub fn redo_active(&mut self) -> bool {
-        self.documents
-            .get_mut(self.active)
-            .map(|document| document.buffer.redo())
-            .unwrap_or(false)
+        match self.documents.get_mut(self.active) {
+            Some(document) => {
+                let changed = document.session.redo();
+                if changed {
+                    document.modified = true;
+                }
+                changed
+            }
+            None => false,
+        }
     }
 
     /// Detect external file changes.
@@ -266,6 +271,10 @@ impl DocumentSet {
         self.documents.get(self.active)
     }
 
+    pub fn active_mut(&mut self) -> Option<&mut Document> {
+        self.documents.get_mut(self.active)
+    }
+
     pub fn active_index(&self) -> usize {
         self.active
     }
@@ -294,7 +303,7 @@ mod tests {
     fn doc(name: &str, text: &str) -> Document {
         Document {
             path: PathBuf::from(format!("src/{name}")),
-            buffer: TextDocument::from_text(text),
+            session: EditorSession::from_text(text),
             modified: false,
             disk: None,
             disk_conflict: false,
@@ -328,28 +337,18 @@ mod tests {
     }
 
     #[test]
-    fn edits_mark_modified_and_are_undoable() {
+    fn edits_are_undoable_through_the_session() {
         let mut set = DocumentSet::default();
         set.open(doc("a.rs", "old"));
-        set.update_text_at(0, "new");
-        assert!(set.active().unwrap().modified);
+        {
+            let document = set.active_mut().unwrap();
+            document.session.select_all();
+            document.session.insert_text("new");
+            document.modified = true;
+        }
         assert_eq!(set.active().unwrap().text(), "new");
-        assert!(set.undo_active());
+        set.active_mut().unwrap().session.undo();
         assert_eq!(set.active().unwrap().text(), "old");
-        assert!(set.redo_active());
-        assert_eq!(set.active().unwrap().text(), "new");
-    }
-
-    #[test]
-    fn updates_specific_document() {
-        let mut set = DocumentSet::default();
-        set.open(doc("a.rs", "a"));
-        set.open(doc("b.rs", "b"));
-        set.update_text_at(0, "a changed");
-        assert_eq!(set.documents()[0].text(), "a changed");
-        assert!(set.documents()[0].modified);
-        assert_eq!(set.documents()[1].text(), "b");
-        assert!(!set.documents()[1].modified);
     }
 
     #[test]
@@ -360,7 +359,11 @@ mod tests {
 
         let mut set = DocumentSet::default();
         set.open(Document::load(&path).unwrap());
-        set.update_text_at(0, "fn main() { println!(\"hi\"); }\n");
+        {
+            let document = set.active_mut().unwrap();
+            document.session.select_all();
+            document.session.insert_text("fn main() { println!(\"hi\"); }\n");
+        }
         set.save_active().unwrap();
 
         assert_eq!(
@@ -369,7 +372,6 @@ mod tests {
         );
         assert!(!set.active().unwrap().modified);
 
-        // Simulate an external edit, then reload.
         std::fs::write(&path, "fn main() { /* external, longer */ }\n").unwrap();
         set.reload_active().unwrap();
         assert_eq!(
@@ -394,14 +396,19 @@ mod tests {
         assert_eq!(set.active().unwrap().text(), "version two");
 
         // Dirty document: conflict, buffer preserved.
-        set.update_text_at(0, "my unsaved edit");
+        {
+            let document = set.active_mut().unwrap();
+            document.session.move_to(usize::MAX, false);
+            document.session.insert_text(" my unsaved edit");
+            document.modified = true;
+        }
+        let dirty_text = set.active().unwrap().text();
         std::fs::write(&path, "version three from outside").unwrap();
         let changes = set.check_external_changes();
         assert_eq!(changes.conflicts, vec![path.clone()]);
-        assert_eq!(set.active().unwrap().text(), "my unsaved edit");
+        assert_eq!(set.active().unwrap().text(), dirty_text);
         assert!(set.active().unwrap().disk_conflict);
 
-        // Saving resolves the conflict and records the new disk state.
         set.save_active().unwrap();
         assert!(!set.active().unwrap().disk_conflict);
         assert!(set.check_external_changes().is_empty());

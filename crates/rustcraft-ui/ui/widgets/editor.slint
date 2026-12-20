@@ -1,23 +1,43 @@
-import { TextEdit } from "std-widgets.slint";
+import { LineEdit } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { EditorTab } from "../types.slint";
-import { IconButton } from "controls.slint";
+import { CodeSpan, EditorCommand, EditorTab, SelectionRect, UnderlineRect } from "../types.slint";
+import { IconButton, ToolButton } from "controls.slint";
+import { CodeView } from "code_view.slint";
 
-// Tabbed code editor. Tabs are a model; the active document text is mirrored
-// into the TextEdit and edits are reported to Rust.
+// Tabbed code editor. The heavy lifting (document, caret, selection, syntax
+// highlighting) lives in Rust; this component lays out tabs, the file header
+// and the code view.
 export component EditorPanel inherits Rectangle {
     in property <[EditorTab]> tabs;
     in-out property <int> active-tab: 0;
-    in property <[string]> texts;
-    in property <string> active-path: "";
+    in property <[CodeSpan]> spans;
+    in property <[SelectionRect]> selections;
+    in property <[UnderlineRect]> underlines;
+    in property <[string]> line-numbers;
+    in property <int> caret-line: 0;
+    in property <int> caret-column: 0;
+    in property <int> current-line: 0;
+    in property <int> max-column: 0;
     in property <string> file-path: "";
     in property <bool> has-document: false;
     in property <bool> modified: false;
+    in-out property <string> find-query: "";
+    in-out property <string> replace-query: "";
+    in-out property <bool> find-visible: false;
+    in-out property <bool> find-case-sensitive: false;
+    in property <string> find-info: "";
 
     callback tab-selected(int);
     callback tab-closed(int);
-    callback text-edited(int, string);
     callback save-requested();
+    callback editor-command(EditorCommand, string, bool);
+    callback pointer-pressed(length, length, length, length);
+    callback find-next-requested();
+    callback find-prev-requested();
+    callback find-replace-requested();
+    callback find-replace-all-requested();
+    callback find-close-requested();
+    callback find-query-changed(string);
 
     background: Theme.bg;
 
@@ -119,30 +139,112 @@ export component EditorPanel inherits Rectangle {
             }
         }
 
-        // Editing surface: a fresh TextEdit instance exists for the active
-        // document, keyed by path so tab switches never reuse stale state.
-        Rectangle {
-            vertical-stretch: 1;
+        // Find & replace bar
+        if root.find-visible : Rectangle {
+            height: 36px;
+            background: Theme.panel-alt;
 
-            for tab[i] in root.tabs : Rectangle {
-                x: 0;
-                y: 0;
-                width: 100%;
-                height: 100%;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 6px;
 
-                if tab.path == root.active-path : TextEdit {
-                    width: 100%;
-                    height: 100%;
-                    text: root.texts[i];
-                    font-family: Theme.mono-font;
-                    font-size: 13px;
-                    edited(text) => { root.text-edited(i, text); }
+                LineEdit {
+                    width: 220px;
+                    text <=> root.find-query;
+                    placeholder-text: "Find";
+                    edited(text) => { root.find-query-changed(text); }
+                    accepted => { root.find-next-requested(); }
+                }
+
+                LineEdit {
+                    width: 170px;
+                    text <=> root.replace-query;
+                    placeholder-text: "Replace";
+                }
+
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 3px;
+                    background: root.find-case-sensitive ? Theme.accent-soft : Theme.panel;
+                    border-width: 1px;
+                    border-color: root.find-case-sensitive ? Theme.accent : Theme.border;
+
+                    Text {
+                        text: "Aa";
+                        color: root.find-case-sensitive ? Theme.accent : Theme.text-muted;
+                        font-size: 10px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.find-case-sensitive = !root.find-case-sensitive;
+                            root.find-query-changed(root.find-query);
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.find-info;
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+
+                ToolButton {
+                    label: "Next";
+                    clicked => { root.find-next-requested(); }
+                }
+                ToolButton {
+                    label: "Prev";
+                    clicked => { root.find-prev-requested(); }
+                }
+                ToolButton {
+                    label: "Replace";
+                    clicked => { root.find-replace-requested(); }
+                }
+                ToolButton {
+                    label: "All";
+                    clicked => { root.find-replace-all-requested(); }
+                }
+
+                Rectangle { }
+
+                IconButton {
+                    glyph: "✕";
+                    clicked => { root.find-close-requested(); }
                 }
             }
         }
 
+        // Editing surface
+        if root.has-document : CodeView {
+            vertical-stretch: 1;
+            spans: root.spans;
+            selections: root.selections;
+            underlines: root.underlines;
+            line-numbers: root.line-numbers;
+            caret-line: root.caret-line;
+            caret-column: root.caret-column;
+            current-line: root.current-line;
+            max-column: root.max-column;
+
+            editor-command(command, text, extend) => {
+                root.editor-command(command, text, extend);
+            }
+            pointer-pressed(x, y, char-width, line-height) => {
+                root.pointer-pressed(x, y, char-width, line-height);
+            }
+        }
+
         // Empty state
-        if root.tabs.length == 0 : Rectangle {
+        if !root.has-document : Rectangle {
+            vertical-stretch: 1;
+
             VerticalLayout {
                 alignment: center;
                 spacing: 8px;
