@@ -27,6 +27,11 @@ export component AiPanel inherits Rectangle {
     in property <bool> api-key-stored: false;
     in-out property <string> api-key-draft: "";
 
+    // In-IDE MCP endpoint for external agents.
+    in property <bool> mcp-running: false;
+    in property <string> mcp-endpoint: "";
+    in property <string> mcp-token: "";
+
     // Activity stream and turn state.
     in property <[string]> activity;
     in property <bool> busy: false;
@@ -48,6 +53,7 @@ export component AiPanel inherits Rectangle {
     callback permission-replied(int);
     callback server-url-edited(string);
     callback api-key-saved(string);
+    callback mcp-toggle-requested();
     callback stop-requested();
     callback tab-changed(int);
 
@@ -528,6 +534,41 @@ export component AiPanel inherits Rectangle {
                             root.api-key-saved(root.api-key-draft);
                             root.api-key-draft = "";
                         }
+                    }
+                }
+
+                HSeparator { }
+
+                Text {
+                    text: "External agents (MCP)";
+                    color: Theme.text;
+                    font-size: Theme.font-size-small;
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: root.mcp-running
+                        ? "Serving on " + root.mcp-endpoint
+                        : "Share this project's tools with external agents over HTTP.";
+                    color: root.mcp-running ? Theme.success : Theme.text-faint;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                if root.mcp-running : Text {
+                    text: "Token: " + root.mcp-token;
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    font-family: Theme.mono-font;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    Rectangle { }
+                    ToolButton {
+                        label: root.mcp-running ? "Stop" : "Start";
+                        accent: !root.mcp-running;
+                        clicked => { root.mcp-toggle-requested(); }
                     }
                 }
 

@@ -4626,6 +4626,7 @@ dependencies = [
  "rustcraft-editor",
  "rustcraft-git",
  "rustcraft-lsp",
+ "rustcraft-mcp",
  "rustcraft-opencode",
  "rustcraft-project",
  "rustcraft-terminal",

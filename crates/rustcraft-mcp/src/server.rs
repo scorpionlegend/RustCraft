@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use rustcraft_core::{
     permissions::PermissionManager,
-    tools::{ToolError, ToolRegistry},
+    tools::{ToolContext, ToolError, ToolRegistry},
 };
 use serde_json::{Value, json};
 
@@ -15,6 +15,8 @@ pub struct McpServer {
     registry: ToolRegistry,
     root: PathBuf,
     permissions: Arc<PermissionManager>,
+    /// Set when the server shares an embedding application's context.
+    context: Option<ToolContext>,
 }
 
 impl McpServer {
@@ -32,6 +34,21 @@ impl McpServer {
             registry,
             root: root.into(),
             permissions,
+            context: None,
+        }
+    }
+
+    /// Build the server on an existing tool context.
+    ///
+    /// The embedding application owns the proposal broker in that context, so
+    /// edit proposals are resolved by it (the IDE shows its approval card)
+    /// rather than accepted automatically.
+    pub fn with_context(registry: ToolRegistry, context: ToolContext) -> Self {
+        Self {
+            registry,
+            root: context.project_root.clone(),
+            permissions: context.permissions.clone(),
+            context: Some(context),
         }
     }
 
@@ -93,18 +110,28 @@ impl McpServer {
             .get("arguments")
             .cloned()
             .unwrap_or_else(|| json!({}));
-        match rustcraft_tools::call_tool(
-            &self.registry,
-            &self.root,
-            self.permissions.clone(),
-            name,
-            arguments,
-        )
-        .await
-        {
-            Ok(output) => Ok(tool_result(output.content, false)),
-            Err(err) => Ok(tool_result(err.to_string(), true)),
-        }
+        let outcome = match &self.context {
+            // Embedded in an application: it owns the proposal broker and
+            // resolves edit approvals itself.
+            Some(context) => match self.registry.get(name) {
+                Some(tool) => tool.call(context, arguments).await,
+                None => Err(ToolError::InvalidInput(format!("unknown tool '{name}'"))),
+            },
+            None => {
+                rustcraft_tools::call_tool(
+                    &self.registry,
+                    &self.root,
+                    self.permissions.clone(),
+                    name,
+                    arguments,
+                )
+                .await
+            }
+        };
+        Ok(match outcome {
+            Ok(output) => tool_result(output.content, false),
+            Err(err) => tool_result(err.to_string(), true),
+        })
     }
 
     /// Serve newline-delimited JSON-RPC on stdin/stdout until EOF.
@@ -288,6 +315,51 @@ mod tests {
             .unwrap();
         assert_eq!(response["result"]["isError"], true);
         assert!(!dir.path().join("new.rs").exists());
+    }
+
+    #[tokio::test]
+    async fn embedded_context_routes_proposals_to_the_owner() {
+        use rustcraft_core::{edits::ProposalBroker, events::IdeEvent, tools::ToolContext};
+        use tokio::sync::broadcast;
+
+        let dir = tempfile::tempdir().unwrap();
+        let permissions = Arc::new(PermissionManager::new(dir.path()));
+        let mut rules = permissions.rules();
+        rules.set(Capability::EditFiles, PermissionLevel::Allow);
+        permissions.set_rules(rules);
+
+        let (events, mut receiver) = broadcast::channel(16);
+        let proposals = Arc::new(ProposalBroker::default());
+        let context =
+            ToolContext::new(dir.path(), permissions, events).with_proposals(proposals.clone());
+
+        // The embedding application (the IDE) resolves edit proposals.
+        let resolver = proposals.clone();
+        tokio::spawn(async move {
+            while let Ok(event) = receiver.recv().await {
+                if let IdeEvent::FileEditProposed { proposal_id, .. } = event {
+                    resolver.resolve(proposal_id, true);
+                    break;
+                }
+            }
+        });
+
+        let mut registry = Registry::new();
+        register_default_tools(&mut registry);
+        let server = McpServer::with_context(registry, context);
+        let response = server
+            .handle(request(
+                1,
+                "tools/call",
+                json!({
+                    "name": "write_file",
+                    "arguments": { "path": "embedded.rs", "content": "x" },
+                }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        assert!(dir.path().join("embedded.rs").exists());
     }
 
     #[tokio::test]

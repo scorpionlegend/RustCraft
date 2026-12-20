@@ -60,14 +60,14 @@ Legend: ✅ done · 🟨 in progress · ☐ planned
 | ✅ | Permission requests | Agent Activity panel and queued permission requests |
 | ✅ | Agent changes in the Git panel | agent-touched files carry an AI badge for review |
 
-## Phase 7 - External agents: MCP server and CLI (planned)
+## Phase 7 - External agents: MCP server and CLI (complete)
 
 | Status | Area | Details |
 | --- | --- | --- |
 | ✅ | MCP server | stdio JSON-RPC server (`rustcraft-cli mcp`) exposing the shared IDE tool registry (file read/search/edit, Cargo, diagnostics, docs) |
 | ✅ | Access control | HTTP transport restricted to loopback addresses with bearer-token authentication |
 | ✅ | CLI bridge | `rustcraft-cli tools list/call` drives the same registry from the shell for agents without MCP |
-| ☐ | Connection manager | for external agents |
+| ✅ | Connection manager | in-IDE MCP endpoint with start/stop and token in the assistant settings, alongside the OpenCode connection |
 
 ## Phase 8 - AI Agent Workspace (planned)
 

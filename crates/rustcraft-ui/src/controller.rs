@@ -30,11 +30,12 @@ use rustcraft_core::{
     permissions::PermissionManager,
     recents::RecentProjects,
     theme::{ThemeConfig, parse_hex_color},
-    tools::ToolRegistry,
+    tools::{ToolContext, ToolRegistry},
 };
 use rustcraft_editor::{EditorSession, SearchOptions, TokenKind, highlight_rust};
 use rustcraft_git::GitRepo;
 use rustcraft_lsp::{LspClient, LspError};
+use rustcraft_mcp::McpServer;
 use rustcraft_opencode::{OpenCodeClient, OpenCodeEvent, PermissionDecision};
 use rustcraft_project::{
     ARCHIVE_EXTENSION, CreateProjectRequest, EngineArch, ProjectCategory, RustProject,
@@ -111,6 +112,10 @@ impl AppController {
             terminal_timer: RefCell::new(None),
             terminal_exited: std::cell::Cell::new(false),
             agent_changes: RefCell::new(BTreeSet::new()),
+            agent_events: RefCell::new(None),
+            mcp_task: RefCell::new(None),
+            mcp_token: RefCell::new(String::new()),
+            mcp_endpoint: RefCell::new(None),
             config: RefCell::new(config),
             config_path,
             chat: RefCell::new(chat),
@@ -153,6 +158,14 @@ struct Inner {
     terminal_exited: std::cell::Cell<bool>,
     /// Project-relative paths the AI agent changed this session.
     agent_changes: RefCell<BTreeSet<String>>,
+    /// Broadcast sender shared by the native agent and the MCP endpoint.
+    agent_events: RefCell<Option<broadcast::Sender<IdeEvent>>>,
+    /// Running in-IDE MCP HTTP endpoint; aborted to stop it.
+    mcp_task: RefCell<Option<JoinHandle<()>>>,
+    /// Bearer token required by the MCP endpoint.
+    mcp_token: RefCell<String>,
+    /// Endpoint shown in the UI while the server runs.
+    mcp_endpoint: RefCell<Option<String>>,
     /// User configuration (permissions, providers, chat backend).
     config: RefCell<RustCraftConfig>,
     config_path: Option<PathBuf>,
@@ -348,6 +361,9 @@ fn wire(inner: &Rc<Inner>, mut chat_receiver: mpsc::UnboundedReceiver<ChatEvent>
 
     let this = inner.clone();
     ui.on_chat_api_key_saved(move |key| this.save_native_api_key(key.to_string()));
+
+    let this = inner.clone();
+    ui.on_chat_mcp_toggle_requested(move || this.toggle_mcp_server());
 
     let this = inner.clone();
     ui.on_wizard_create_requested(move |name, parent, category, engine_arch| {
@@ -673,6 +689,10 @@ impl Inner {
             chat.activity.clear();
         }
         self.agent_changes.borrow_mut().clear();
+        if let Some(task) = self.mcp_task.borrow_mut().take() {
+            task.abort();
+        }
+        *self.mcp_endpoint.borrow_mut() = None;
         self.setup_native_agent();
         self.connect_opencode();
     }
@@ -2501,6 +2521,68 @@ impl Inner {
             .map(|project| project.root().to_path_buf())
     }
 
+    /// Start or stop the MCP endpoint external agents connect to.
+    fn toggle_mcp_server(&self) {
+        if self.mcp_task.borrow_mut().take().is_some() {
+            *self.mcp_endpoint.borrow_mut() = None;
+            self.set_status("MCP endpoint stopped");
+            self.refresh_chat_ui();
+            return;
+        }
+        let Some(root) = self.project_root() else {
+            self.set_status("Open a project first");
+            return;
+        };
+        let Some(events) = self.agent_events.borrow().clone() else {
+            self.set_status("AI services are not ready yet");
+            return;
+        };
+        let Some(proposals) = self.proposal_broker.borrow().clone() else {
+            self.set_status("AI services are not ready yet");
+            return;
+        };
+        let permissions = self
+            .permissions
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| Arc::new(PermissionManager::new(&root)));
+
+        // Bind on the UI thread so a busy port is reported immediately.
+        let listener = match std::net::TcpListener::bind(("127.0.0.1", MCP_PORT)) {
+            Ok(listener) => listener,
+            Err(err) => {
+                self.set_status(&format!("Cannot start the MCP endpoint: {err}"));
+                return;
+            }
+        };
+        let _ = listener.set_nonblocking(true);
+
+        let mut registry = ToolRegistry::new();
+        register_default_tools(&mut registry);
+        let context = ToolContext::new(&root, permissions, events).with_proposals(proposals);
+        let server = Arc::new(McpServer::with_context(registry, context));
+        let token = generate_token();
+        *self.mcp_token.borrow_mut() = token.clone();
+        let endpoint = format!("http://127.0.0.1:{MCP_PORT}/mcp");
+        *self.mcp_endpoint.borrow_mut() = Some(endpoint.clone());
+
+        let sender = self.chat_events.clone();
+        let handle = self.runtime.spawn(async move {
+            let listener = match tokio::net::TcpListener::from_std(listener) {
+                Ok(listener) => listener,
+                Err(err) => {
+                    let _ =
+                        sender.send(ChatEvent::Error(format!("MCP endpoint unavailable: {err}")));
+                    return;
+                }
+            };
+            let _ = rustcraft_mcp::serve_http(server, listener, token).await;
+        });
+        *self.mcp_task.borrow_mut() = Some(handle);
+        self.set_status(&format!("MCP endpoint started on {endpoint}"));
+        self.refresh_chat_ui();
+    }
+
     /// A compact description of the open project for the agent's system
     /// prompt: name, kind, root and workspace members.
     fn project_context(&self) -> String {
@@ -2592,6 +2674,9 @@ impl Inner {
             Backend::RustCraft => "No AI model provider configured".to_string(),
         };
         drop(state);
+        let mcp_running = self.mcp_task.borrow().is_some();
+        let mcp_endpoint = self.mcp_endpoint.borrow().clone().unwrap_or_default();
+        let mcp_token = self.mcp_token.borrow().clone();
 
         self.update_ui(move |ui| {
             ui.set_chat(ModelRc::new(VecModel::from(entries)));
@@ -2608,6 +2693,9 @@ impl Inner {
             ui.set_opencode_url(server_url.into());
             ui.set_chat_api_key_provider(api_key_provider.into());
             ui.set_chat_api_key_stored(api_key_stored);
+            ui.set_chat_mcp_running(mcp_running);
+            ui.set_chat_mcp_endpoint(mcp_endpoint.into());
+            ui.set_chat_mcp_token(mcp_token.into());
             let diff: Vec<UiDiffLine> = permission_diff
                 .iter()
                 .map(|line| UiDiffLine {
@@ -3116,17 +3204,12 @@ impl Inner {
 
     /// Build the built-in agent for the current project and forward its IDE
     /// events to the chat panel.
+    ///
+    /// The permission/proposal brokers and the event channel are created even
+    /// without a model provider: the MCP endpoint served by the IDE shares
+    /// them, so external agents' edits are approved through the same card.
     fn setup_native_agent(&self) {
         let Some(root) = self.project_root() else {
-            return;
-        };
-        let provider = {
-            let config = self.config.borrow();
-            native_provider(&config)
-        };
-        let Some(provider) = provider else {
-            *self.native_engine.borrow_mut() = None;
-            self.refresh_chat_ui();
             return;
         };
         let permissions = self
@@ -3137,21 +3220,9 @@ impl Inner {
         let (events, mut receiver) = broadcast::channel(64);
         let broker = Arc::new(PermissionBroker::default());
         let proposals = Arc::new(ProposalBroker::default());
-        let mut registry = ToolRegistry::new();
-        register_default_tools(&mut registry);
-        let engine = AgentEngine::new(
-            Arc::new(provider),
-            Arc::new(registry),
-            permissions,
-            broker.clone(),
-            events,
-            root,
-        )
-        .with_proposals(proposals.clone())
-        .with_project_context(self.project_context());
-        *self.native_engine.borrow_mut() = Some(Arc::new(engine));
-        *self.permission_broker.borrow_mut() = Some(broker);
-        *self.proposal_broker.borrow_mut() = Some(proposals);
+        *self.permission_broker.borrow_mut() = Some(broker.clone());
+        *self.proposal_broker.borrow_mut() = Some(proposals.clone());
+        *self.agent_events.borrow_mut() = Some(events.clone());
 
         let sender = self.chat_events.clone();
         self.runtime.spawn(async move {
@@ -3200,6 +3271,30 @@ impl Inner {
                 }
             }
         });
+
+        // The engine itself needs a configured model provider.
+        let provider = {
+            let config = self.config.borrow();
+            native_provider(&config)
+        };
+        let Some(provider) = provider else {
+            *self.native_engine.borrow_mut() = None;
+            self.refresh_chat_ui();
+            return;
+        };
+        let mut registry = ToolRegistry::new();
+        register_default_tools(&mut registry);
+        let engine = AgentEngine::new(
+            Arc::new(provider),
+            Arc::new(registry),
+            permissions,
+            broker,
+            events,
+            root,
+        )
+        .with_proposals(proposals)
+        .with_project_context(self.project_context());
+        *self.native_engine.borrow_mut() = Some(Arc::new(engine));
         self.refresh_chat_ui();
     }
 
@@ -3375,6 +3470,31 @@ fn apply_document_snapshot(ui: &App, snapshot: DocumentSnapshot) {
     ui.set_active_file(snapshot.active_file.into());
     ui.set_has_document(snapshot.has_document);
     ui.set_document_modified(snapshot.modified);
+}
+
+/// Local port the in-IDE MCP endpoint listens on.
+const MCP_PORT: u16 = 8765;
+
+/// A random bearer token for the MCP endpoint.
+///
+/// Seeded from the clock and the process id (no extra dependencies): good
+/// enough for a token that only guards a loopback listener for one session.
+fn generate_token() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut state = nanos ^ ((std::process::id() as u64) << 32) ^ 0x9E37_79B9_7F4A_7C15;
+    let mut token = String::with_capacity(32);
+    for _ in 0..4 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        token.push_str(&format!("{:08x}", state as u32));
+    }
+    token
 }
 
 /// Normalize a path for comparison with Git's repo-relative paths: strip the

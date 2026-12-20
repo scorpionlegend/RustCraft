@@ -82,6 +82,9 @@ export component App inherits Window {
     in-out property <[DiffLine]> chat-permission-diff;
     in-out property <string> chat-api-key-provider: "";
     in-out property <bool> chat-api-key-stored: false;
+    in-out property <bool> chat-mcp-running: false;
+    in-out property <string> chat-mcp-endpoint: "";
+    in-out property <string> chat-mcp-token: "";
     in-out property <int> chat-tab: 0;
     in-out property <int> open-menu: -1;
     in-out property <[MenuItemData]> menu-items;
@@ -177,6 +180,7 @@ export component App inherits Window {
     callback chat-stop-requested();
     callback opencode-url-edited(string);
     callback chat-api-key-saved(string);
+    callback chat-mcp-toggle-requested();
     callback open-project-requested();
     callback refresh-requested();
     callback bottom-tab-selected(int);
@@ -377,6 +381,9 @@ export component App inherits Window {
                     server-url <=> root.opencode-url;
                     api-key-provider: root.chat-api-key-provider;
                     api-key-stored: root.chat-api-key-stored;
+                    mcp-running: root.chat-mcp-running;
+                    mcp-endpoint: root.chat-mcp-endpoint;
+                    mcp-token: root.chat-mcp-token;
                     activity: root.chat-activity;
                     busy: root.chat-busy;
                     permission-visible: root.chat-permission-visible;
@@ -392,6 +399,7 @@ export component App inherits Window {
                     permission-replied(choice) => { root.chat-permission-replied(choice); }
                     server-url-edited(url) => { root.opencode-url-edited(url); }
                     api-key-saved(key) => { root.chat-api-key-saved(key); }
+                    mcp-toggle-requested => { root.chat-mcp-toggle-requested(); }
                     stop-requested => { root.chat-stop-requested(); }
                     tab-changed(index) => { root.chat-tab = index; }
                 }

@@ -118,6 +118,12 @@ same protocol on `POST /mcp`:
 * every request needs `Authorization: Bearer <secret>`, otherwise it gets 401,
 * notifications are acknowledged with 202 and no body.
 
+The IDE can host that endpoint itself: **AI panel > Settings > External agents
+(MCP) > Start** listens on `http://127.0.0.1:8765/mcp` with a per-session token
+shown in the panel. External agents connecting there share the IDE's
+permission and proposal brokers, so their file edits appear as the usual
+approval card with a diff preview inside RustCraft.
+
 Agents that cannot speak MCP use the same tools through the CLI instead:
 
 ```sh
