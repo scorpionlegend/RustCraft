@@ -133,6 +133,8 @@ pub enum PendingPermission {
         proposal_id: u64,
         title: String,
         diff: String,
+        /// Files the proposal changes (marked in the Git panel once applied).
+        paths: Vec<std::path::PathBuf>,
     },
 }
 
@@ -591,6 +593,7 @@ mod tests {
             proposal_id: 2,
             title: "two".into(),
             diff: String::new(),
+            paths: Vec::new(),
         };
         state.apply(ChatEvent::Permission(Some(first.clone())));
         state.apply(ChatEvent::Permission(Some(second.clone())));

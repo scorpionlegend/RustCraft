@@ -88,6 +88,11 @@ Permission requests are queued, not overwritten: if OpenCode asks for a
 permission while a native edit proposal is pending, both requests survive and
 the card advances to the next one after each answer.
 
+Every file an agent changes - through an accepted proposal or an allowed
+OpenCode edit permission - is recorded for the session and marked with an
+`AI` badge in the Git panel, so generated changes are easy to find when
+reviewing before a commit.
+
 ## Configuration
 
 `config.toml` (`AgentConfig`):

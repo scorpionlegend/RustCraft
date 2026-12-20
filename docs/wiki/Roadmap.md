@@ -58,7 +58,7 @@ Legend: ✅ done · 🟨 in progress · ☐ planned
 | ✅ | Model provider manager | OpenAI-compatible adapter with OpenRouter, Groq, Gemini, Ollama, LM Studio and OpenAI presets |
 | ✅ | Model selector and API keys | model selector, API keys from env vars or the OS keychain, OpenCode connection testing |
 | ✅ | Permission requests | Agent Activity panel and queued permission requests |
-| ☐ | Agent changes in the Git panel | mark generated changes clearly for review |
+| ✅ | Agent changes in the Git panel | agent-touched files carry an AI badge for review |
 
 ## Phase 7 - External agents: MCP server and CLI (planned)
 

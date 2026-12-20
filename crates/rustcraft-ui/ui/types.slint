@@ -159,6 +159,8 @@ export struct GitFileItem {
     // Short status code: A, M, D, R, T, ?, !
     state: string,
     staged: bool,
+    // Touched by the AI agent during this session.
+    agent: bool,
 }
 
 export struct GitCommitItem {

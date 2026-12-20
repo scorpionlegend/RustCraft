@@ -6,7 +6,7 @@
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Mutex},
@@ -110,6 +110,7 @@ impl AppController {
             terminal_size: RefCell::new((100, 28)),
             terminal_timer: RefCell::new(None),
             terminal_exited: std::cell::Cell::new(false),
+            agent_changes: RefCell::new(BTreeSet::new()),
             config: RefCell::new(config),
             config_path,
             chat: RefCell::new(chat),
@@ -150,6 +151,8 @@ struct Inner {
     terminal_size: RefCell<(u16, u16)>,
     terminal_timer: RefCell<Option<slint::Timer>>,
     terminal_exited: std::cell::Cell<bool>,
+    /// Project-relative paths the AI agent changed this session.
+    agent_changes: RefCell<BTreeSet<String>>,
     /// User configuration (permissions, providers, chat backend).
     config: RefCell<RustCraftConfig>,
     config_path: Option<PathBuf>,
@@ -669,6 +672,7 @@ impl Inner {
             chat.pending_permissions.clear();
             chat.activity.clear();
         }
+        self.agent_changes.borrow_mut().clear();
         self.setup_native_agent();
         self.connect_opencode();
     }
@@ -720,7 +724,12 @@ impl Inner {
     }
 
     fn refresh_git(&self) {
-        let snapshot = self.git.borrow().as_ref().map(collect_git_snapshot);
+        let changes = self.agent_changes.borrow().clone();
+        let snapshot = self
+            .git
+            .borrow()
+            .as_ref()
+            .map(|git| collect_git_snapshot(git, &changes));
         match snapshot {
             Some(snapshot) => self.update_ui(move |ui| apply_git_snapshot(ui, snapshot)),
             None => self.update_ui(apply_git_unavailable),
@@ -808,6 +817,7 @@ impl Inner {
         self.update_ui(|ui| ui.set_git_busy(true));
         let ui_weak = self.ui.clone();
         let action = action.to_string();
+        let agent_changes = self.agent_changes.borrow().clone();
         self.runtime.spawn_blocking(move || {
             let result = match action.as_str() {
                 "pull" => rustcraft_git::remote::run_git(&workdir, &["pull", "--ff-only"]),
@@ -819,7 +829,7 @@ impl Inner {
             };
             let snapshot = GitRepo::open(&workdir)
                 .ok()
-                .map(|repo| collect_git_snapshot(&repo));
+                .map(|repo| collect_git_snapshot(&repo, &agent_changes));
             let _ = ui_weak.upgrade_in_event_loop(move |ui| {
                 ui.set_git_busy(false);
                 ui.set_status_message(line.into());
@@ -3016,6 +3026,22 @@ impl Inner {
         let Some(pending) = self.chat.borrow_mut().permission.take() else {
             return;
         };
+        // Files the agent touched, marked in the Git panel for review.
+        let touched: Vec<PathBuf> = if choice != 0 {
+            match &pending {
+                PendingPermission::Edit { paths, .. } => paths.clone(),
+                PendingPermission::OpenCode(request)
+                    if ["edit", "write", "patch"]
+                        .iter()
+                        .any(|action| request.action.contains(action)) =>
+                {
+                    request.resources.iter().map(PathBuf::from).collect()
+                }
+                _ => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
         match pending {
             PendingPermission::OpenCode(request) => {
                 let decision = match choice {
@@ -3051,6 +3077,17 @@ impl Inner {
             }
         }
         self.chat.borrow_mut().advance_permission();
+        if !touched.is_empty() {
+            if let Some(root) = self.project_root() {
+                {
+                    let mut changes = self.agent_changes.borrow_mut();
+                    for path in &touched {
+                        changes.insert(project_relative(&root, path));
+                    }
+                }
+                self.refresh_git();
+            }
+        }
         self.refresh_chat_ui();
     }
 
@@ -3151,10 +3188,12 @@ impl Inner {
                             [file] => format!("Apply changes to {}?", file.path.display()),
                             files => format!("Apply changes to {} files?", files.len()),
                         };
+                        let paths = files.iter().map(|file| file.path.clone()).collect();
                         let _ = sender.send(ChatEvent::Permission(Some(PendingPermission::Edit {
                             proposal_id,
                             title,
                             diff,
+                            paths,
                         })));
                     }
                     _ => {}
@@ -3338,6 +3377,17 @@ fn apply_document_snapshot(ui: &App, snapshot: DocumentSnapshot) {
     ui.set_document_modified(snapshot.modified);
 }
 
+/// Normalize a path for comparison with Git's repo-relative paths: strip the
+/// project root when present and use forward slashes.
+fn project_relative(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    relative
+        .to_string_lossy()
+        .replace('\\', "/")
+        .trim_start_matches("./")
+        .to_string()
+}
+
 /// Plain snapshot of Git state, safe to move into a UI-thread closure.
 struct GitSnapshot {
     branch: String,
@@ -3349,7 +3399,7 @@ struct GitSnapshot {
     branches: Vec<GitBranchItem>,
 }
 
-fn collect_git_snapshot(git: &GitRepo) -> GitSnapshot {
+fn collect_git_snapshot(git: &GitRepo, agent_changes: &BTreeSet<String>) -> GitSnapshot {
     let status = git.status().unwrap_or_default();
     GitSnapshot {
         branch: status.branch.unwrap_or_default(),
@@ -3363,6 +3413,7 @@ fn collect_git_snapshot(git: &GitRepo) -> GitSnapshot {
                 path: file.path.as_str().into(),
                 state: file.state.short().into(),
                 staged: file.staged,
+                agent: agent_changes.contains(&file.path.replace('\\', "/")),
             })
             .collect(),
         history: git
@@ -3803,5 +3854,28 @@ fn opencode_event_to_chat(event: OpenCodeEvent) -> Option<ChatEvent> {
         }
         OpenCodeEvent::ExecutionFailed { error, .. } => Some(ChatEvent::Error(error)),
         OpenCodeEvent::Connected | OpenCodeEvent::Unknown => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_relative_normalizes_for_git_comparison() {
+        let root = Path::new(r"C:\work\demo");
+        // Absolute paths inside the project are stripped to repo-relative form.
+        assert_eq!(
+            project_relative(root, Path::new(r"C:\work\demo\src\main.rs")),
+            "src/main.rs"
+        );
+        // Already-relative paths just get normalized separators.
+        assert_eq!(project_relative(root, Path::new("src\\lib.rs")), "src/lib.rs");
+        assert_eq!(project_relative(root, Path::new("./a.rs")), "a.rs");
+        // Paths outside the root keep their full (normalized) form.
+        assert_eq!(
+            project_relative(root, Path::new(r"C:\other\b.rs")),
+            "C:/other/b.rs"
+        );
     }
 }

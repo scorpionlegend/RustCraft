@@ -194,6 +194,15 @@ export component GitPanel inherits Rectangle {
                                     vertical-alignment: center;
                                 }
 
+                                // The AI agent changed this file this session.
+                                if file.agent : Text {
+                                    text: "AI";
+                                    color: Theme.accent;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+
                                 Text {
                                     text: file.path;
                                     color: Theme.text;
