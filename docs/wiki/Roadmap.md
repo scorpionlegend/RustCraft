@@ -89,6 +89,7 @@ Legend: ✅ done · 🟨 in progress · ☐ planned
 | Status | Area | Details |
 | --- | --- | --- |
 | ☐ | Plugin API | stable interfaces over the shared tool, permission and event model |
+| ☐ | Plugin package | `.rcpx` files: manifest, plugin version and the capabilities it requests |
 | ☐ | Discovery and loader | load plugins from the user plugin directory, version checks, enable/disable |
 | ☐ | Capability sandboxing | plugins follow the same permission rules and project path sandbox as built-in tools |
 | ☐ | Plugin manager UI | install, enable/disable, configure and remove plugins |
