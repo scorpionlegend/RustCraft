@@ -1,0 +1,82 @@
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { ToolButton } from "controls.slint";
+
+// Modal dialog that clones a GitHub repository and opens it.
+export component GithubImportDialog inherits Rectangle {
+    in-out property <string> url: "";
+    in property <bool> busy: false;
+    in property <string> error: "";
+
+    callback import-requested(string);
+    callback cancel-requested();
+
+    // Dim the window behind the card.
+    background: #00000080;
+
+    card := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 80px, 520px);
+        height: content.preferred-height + 32px;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: 6px;
+
+        content := VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+
+            Text {
+                text: "Import from GitHub";
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 600;
+            }
+
+            Text {
+                text: "The repository is cloned into a folder you pick and opened as a project.";
+                color: Theme.text-muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            LineEdit {
+                text <=> root.url;
+                enabled: !root.busy;
+                placeholder-text: "https://github.com/user/repo";
+                accepted => {
+                    if (!root.busy && root.url != "") {
+                        root.import-requested(root.url);
+                    }
+                }
+            }
+
+            if root.error != "" : Text {
+                text: root.error;
+                color: Theme.error;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle { }
+
+                ToolButton {
+                    label: "Cancel";
+                    enabled: !root.busy;
+                    clicked => { root.cancel-requested(); }
+                }
+
+                ToolButton {
+                    label: root.busy ? "Cloning…" : "Import";
+                    accent: true;
+                    enabled: !root.busy && root.url != "";
+                    clicked => { root.import-requested(root.url); }
+                }
+            }
+        }
+    }
+}

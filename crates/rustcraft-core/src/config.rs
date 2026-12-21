@@ -31,6 +31,13 @@ pub struct UiConfig {
     pub theme: String,
     /// Restore the last workspace mode (IDE vs agent workspace).
     pub restore_workspace_mode: bool,
+    /// Show the home screen when the application starts.
+    #[serde(default = "default_true")]
+    pub show_home: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for UiConfig {
@@ -38,6 +45,7 @@ impl Default for UiConfig {
         Self {
             theme: "dark".into(),
             restore_workspace_mode: true,
+            show_home: true,
         }
     }
 }

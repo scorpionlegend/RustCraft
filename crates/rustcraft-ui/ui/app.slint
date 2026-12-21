@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 export { Theme } from "theme.slint";
-import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, DiffLine, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, CaretPos, CompletionItemData, ToolchainItem, TerminalKey, TerminalRunData, EditorCommand } from "types.slint";
+import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, DiffLine, RecentEntry, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, CaretPos, CompletionItemData, ToolchainItem, TerminalKey, TerminalRunData, EditorCommand } from "types.slint";
 import { MenuBar } from "widgets/menu_bar.slint";
 import { DropdownMenu } from "widgets/dropdown_menu.slint";
 import { IdeToolbar } from "widgets/toolbar.slint";
@@ -13,6 +13,8 @@ import { BottomPanel } from "widgets/bottom_panel.slint";
 import { AiPanel } from "widgets/ai_panel.slint";
 import { StatusBar } from "widgets/status_bar.slint";
 import { NewProjectDialog } from "widgets/new_project_dialog.slint";
+import { HomeView } from "widgets/home.slint";
+import { GithubImportDialog } from "widgets/github_import_dialog.slint";
 import { ToolchainDialog } from "widgets/toolchain_dialog.slint";
 
 export component App inherits Window {
@@ -106,9 +108,19 @@ export component App inherits Window {
     property <length> ai-width: 320px;
     property <length> bottom-height: 220px;
 
+    // ---- Home screen ----
+    in-out property <bool> home-visible: false;
+    in-out property <bool> home-show-on-startup: true;
+    in-out property <[RecentEntry]> home-recents;
+
+    // ---- GitHub import dialog ----
+    in-out property <bool> github-visible: false;
+    in-out property <string> github-url: "";
+    in-out property <bool> github-busy: false;
+    in-out property <string> github-error: "";
+
     // ---- New Project wizard ----
-    in-out property <bool> wizard-visible: false;
-    in-out property <string> wizard-name: "";
+    in-out property <bool> wizard-visible: false;    in-out property <string> wizard-name: "";
     in-out property <string> wizard-parent: "";
     in-out property <int> wizard-category: 0;
     in-out property <int> wizard-engine-arch: 0;
@@ -205,8 +217,16 @@ export component App inherits Window {
     callback refresh-requested();
     callback bottom-tab-selected(int);
     callback bottom-close-requested();
-    callback wizard-create-requested(string, string, int, int);
-    callback wizard-cancel-requested();
+    callback home-new-project-requested();
+    callback home-open-project-requested();
+    callback home-import-github-requested();
+    callback home-open-recent-requested(string);
+    callback home-show-on-startup-changed(bool);
+    callback github-import-requested(string);
+    callback github-cancel-requested();
+    callback github-cloned(string);
+
+    callback wizard-create-requested(string, string, int, int);    callback wizard-cancel-requested();
     callback wizard-browse-requested(string);
     callback wizard-category-changed(int);
     callback wizard-engine-arch-changed(int);
@@ -258,7 +278,17 @@ export component App inherits Window {
         Rectangle {
             vertical-stretch: 1;
 
-            HorizontalLayout {
+            if root.home-visible : HomeView {
+                recents: root.home-recents;
+                show-on-startup: root.home-show-on-startup;
+                new-project-requested => { root.home-new-project-requested(); }
+                open-project-requested => { root.home-open-project-requested(); }
+                import-github-requested => { root.home-import-github-requested(); }
+                open-recent-requested(path) => { root.home-open-recent-requested(path); }
+                show-on-startup-changed(enabled) => { root.home-show-on-startup-changed(enabled); }
+            }
+
+            if !root.home-visible : HorizontalLayout {
                 spacing: 0;
 
                 if !root.ai-workspace && root.explorer-visible : ExplorerPanel {
@@ -476,8 +506,7 @@ export component App inherits Window {
     }
 
     // New Project wizard, above everything else.
-    if root.wizard-visible : NewProjectDialog {
-        width: root.width;
+    if root.wizard-visible : NewProjectDialog {        width: root.width;
         height: root.height;
 
         categories: root.wizard-categories;
@@ -498,6 +527,19 @@ export component App inherits Window {
         browse-requested(parent) => { root.wizard-browse-requested(parent); }
         category-changed(index) => { root.wizard-category-changed(index); }
         engine-arch-changed(index) => { root.wizard-engine-arch-changed(index); }
+    }
+
+    // GitHub import dialog.
+    if root.github-visible : GithubImportDialog {
+        width: root.width;
+        height: root.height;
+
+        url <=> root.github-url;
+        busy: root.github-busy;
+        error: root.github-error;
+
+        import-requested(url) => { root.github-import-requested(url); }
+        cancel-requested => { root.github-cancel-requested(); }
     }
 
     // Toolchain manager, above everything else.

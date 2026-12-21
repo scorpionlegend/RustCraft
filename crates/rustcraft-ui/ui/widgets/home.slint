@@ -1,0 +1,172 @@
+import { CheckBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { RecentEntry } from "../types.slint";
+
+// One clickable start action.
+component HomeAction inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 4px;
+    background: touch.has-hover ? Theme.hover : transparent;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+
+        Text {
+            text: "›";
+            color: Theme.accent;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.hint;
+            color: Theme.text-faint;
+            font-size: 11px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Rectangle { }
+    }
+}
+
+// Welcome screen shown on startup: start actions and recent projects.
+export component HomeView inherits Rectangle {
+    in property <[RecentEntry]> recents;
+    in-out property <bool> show-on-startup: true;
+
+    callback new-project-requested();
+    callback open-project-requested();
+    callback import-github-requested();
+    callback open-recent-requested(string);
+    callback show-on-startup-changed(bool);
+
+    background: Theme.bg;
+
+    VerticalLayout {
+        alignment: start;
+        padding: 48px;
+        spacing: 28px;
+
+        Text {
+            text: "RustCraft";
+            color: Theme.text;
+            font-size: 30px;
+            font-weight: 600;
+        }
+
+        HorizontalLayout {
+            spacing: 56px;
+
+            // Start actions.
+            VerticalLayout {
+                width: 320px;
+                spacing: 6px;
+
+                Text {
+                    text: "Start";
+                    color: Theme.text;
+                    font-size: 17px;
+                    font-weight: 600;
+                }
+
+                HomeAction {
+                    label: "New Project";
+                    hint: "from a template";
+                    clicked => { root.new-project-requested(); }
+                }
+
+                HomeAction {
+                    label: "Open Project";
+                    hint: "a folder with Cargo.toml";
+                    clicked => { root.open-project-requested(); }
+                }
+
+                HomeAction {
+                    label: "Import from GitHub";
+                    hint: "clone a repository";
+                    clicked => { root.import-github-requested(); }
+                }
+            }
+
+            // Recent projects.
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+
+                Text {
+                    text: "Recent";
+                    color: Theme.text;
+                    font-size: 17px;
+                    font-weight: 600;
+                }
+
+                if root.recents.length == 0 : Text {
+                    text: "No recent projects yet.";
+                    color: Theme.text-faint;
+                    font-size: 12px;
+                }
+
+                for entry in root.recents : Rectangle {
+                    height: 26px;
+                    background: recent-touch.has-hover ? Theme.hover : transparent;
+                    border-radius: 4px;
+
+                    recent-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-recent-requested(entry.path); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 16px;
+
+                        Text {
+                            text: entry.name;
+                            color: Theme.accent;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            min-width: 140px;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: entry.path;
+                            color: Theme.text-faint;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle { }
+
+        CheckBox {
+            text: "Show the home page on startup";
+            checked: root.show-on-startup;
+            toggled => { root.show-on-startup-changed(self.checked); }
+        }
+    }
+}

@@ -48,8 +48,8 @@ use rustcraft_tools::register_default_tools;
 use crate::{
     App, CaretPos, CategoryInfo, ChatMessage, CodeSpan, CompletionItemData, DiagnosticItem,
     DiffLine as UiDiffLine, EditorCommand, EditorTab, ExplorerEntry, GitBranchItem, GitCommitItem,
-    GitFileItem, MenuItemData, SelectionRect, TerminalKey, TerminalRunData, Theme, ToolchainItem,
-    UnderlineRect,
+    GitFileItem, MenuItemData, RecentEntry, SelectionRect, TerminalKey, TerminalRunData, Theme,
+    ToolchainItem, UnderlineRect,
     chat::{Backend, ChatEntry, ChatEvent, ChatState, PendingPermission, ROLE_USER},
     documents::{Document, DocumentSet, display_path},
     tree_view::{TreeViewState, visible_entries},
@@ -411,6 +411,30 @@ fn wire(inner: &Rc<Inner>, mut chat_receiver: mpsc::UnboundedReceiver<ChatEvent>
     });
 
     let this = inner.clone();
+    ui.on_home_new_project_requested(move || this.open_wizard());
+
+    let this = inner.clone();
+    ui.on_home_open_project_requested(move || this.open_project_dialog());
+
+    let this = inner.clone();
+    ui.on_home_import_github_requested(move || this.open_github_import());
+
+    let this = inner.clone();
+    ui.on_home_open_recent_requested(move |path| this.open_recent_path(path.as_str()));
+
+    let this = inner.clone();
+    ui.on_home_show_on_startup_changed(move |enabled| this.set_show_home(enabled));
+
+    let this = inner.clone();
+    ui.on_github_import_requested(move |url| this.import_github(url.to_string()));
+
+    let this = inner.clone();
+    ui.on_github_cancel_requested(move || this.update_ui(|ui| ui.set_github_visible(false)));
+
+    let this = inner.clone();
+    ui.on_github_cloned(move |path| this.open_project(Path::new(path.as_str())));
+
+    let this = inner.clone();
     ui.on_wizard_create_requested(move |name, parent, category, engine_arch| {
         this.create_project_from_wizard(name.as_str(), parent.as_str(), category, engine_arch)
     });
@@ -531,6 +555,9 @@ impl Inner {
         });
         self.initialize_wizard();
         self.refresh_chat_ui();
+        if self.config.borrow().ui.show_home {
+            self.show_home();
+        }
         self.open_initial_project();
     }
 
@@ -699,6 +726,7 @@ impl Inner {
         let name = project.display_name();
         let entries = scan_file_tree(&root, 8000);
 
+        self.hide_home();
         self.remember_project(&root, &name);
         *self.project.borrow_mut() = Some(project);
         *self.permissions.borrow_mut() = Some(Arc::new(PermissionManager::new(&root)));
@@ -755,13 +783,16 @@ impl Inner {
     }
 
     fn remember_project(&self, root: &Path, name: &str) {
-        let mut recents = self.recents.borrow_mut();
-        recents.record(root.to_path_buf(), name.to_string());
-        if let Some(path) = &self.recents_path {
-            if let Err(err) = recents.save(path) {
-                eprintln!("cannot save recent projects: {err}");
+        {
+            let mut recents = self.recents.borrow_mut();
+            recents.record(root.to_path_buf(), name.to_string());
+            if let Some(path) = &self.recents_path {
+                if let Err(err) = recents.save(path) {
+                    eprintln!("cannot save recent projects: {err}");
+                }
             }
         }
+        self.refresh_home_recents();
     }
 
     fn open_recent(&self, action: &str) {
@@ -771,20 +802,7 @@ impl Inner {
             .unwrap_or(usize::MAX);
         let entry = self.recents.borrow().entries().get(index).cloned();
         match entry {
-            Some(recent) => {
-                if recent.path.is_dir() {
-                    self.open_project(&recent.path);
-                } else {
-                    self.recents.borrow_mut().remove(&recent.path);
-                    if let Some(path) = &self.recents_path {
-                        let _ = self.recents.borrow().save(path);
-                    }
-                    self.set_status(&format!(
-                        "Project no longer exists: {}",
-                        recent.path.display()
-                    ));
-                }
-            }
+            Some(recent) => self.open_recent_path(&recent.path.to_string_lossy()),
             None => self.set_status("Unknown recent project"),
         }
     }
@@ -2505,6 +2523,7 @@ impl Inner {
                 item("Toggle Explorer", "", "toggle-explorer", true),
                 item("Toggle Bottom Panel", "", "toggle-bottom", true),
                 item("Toggle AI Panel", "", "toggle-ai", true),
+                item("Welcome", "", "welcome", true),
                 separator(),
                 item("Reload Theme", "", "reload-theme", true),
             ],
@@ -2582,6 +2601,7 @@ impl Inner {
             }
             "toggle-bottom" => self.update_ui(|ui| ui.set_bottom_visible(!ui.get_bottom_visible())),
             "toggle-ai" => self.update_ui(|ui| ui.set_ai_visible(!ui.get_ai_visible())),
+            "welcome" => self.show_home(),
             "reload-theme" => self.reload_theme(),
             "build" => self.start_cargo(CargoSubcommand::Build),
             "check" => self.start_cargo(CargoSubcommand::Check),
@@ -2713,6 +2733,125 @@ impl Inner {
         *self.mcp_task.borrow_mut() = Some(handle);
         self.set_status(&format!("MCP endpoint started on {endpoint}"));
         self.refresh_chat_ui();
+    }
+
+    // ---- Home screen ----------------------------------------------------
+
+    /// Show the home screen with a fresh recent list.
+    fn show_home(&self) {
+        self.refresh_home_recents();
+        let show_on_startup = self.config.borrow().ui.show_home;
+        self.update_ui(move |ui| {
+            ui.set_home_show_on_startup(show_on_startup);
+            ui.set_home_visible(true);
+        });
+    }
+
+    fn hide_home(&self) {
+        self.update_ui(|ui| ui.set_home_visible(false));
+    }
+
+    /// Mirror the recent projects list into the home screen.
+    fn refresh_home_recents(&self) {
+        let recents: Vec<RecentEntry> = self
+            .recents
+            .borrow()
+            .entries()
+            .iter()
+            .map(|entry| RecentEntry {
+                name: entry.name.clone().into(),
+                path: entry.path.display().to_string().into(),
+            })
+            .collect();
+        self.update_ui(move |ui| {
+            ui.set_home_recents(ModelRc::new(VecModel::from(recents)));
+        });
+    }
+
+    /// Remember whether the home screen is shown at startup.
+    fn set_show_home(&self, enabled: bool) {
+        {
+            let mut config = self.config.borrow_mut();
+            config.ui.show_home = enabled;
+            if let Some(path) = &self.config_path {
+                let _ = config.save(path);
+            }
+        }
+        self.update_ui(move |ui| ui.set_home_show_on_startup(enabled));
+    }
+
+    /// Open one recent project from the home screen.
+    fn open_recent_path(&self, path: &str) {
+        let path = PathBuf::from(path);
+        if path.is_dir() {
+            self.open_project(&path);
+            return;
+        }
+        self.recents.borrow_mut().remove(&path);
+        if let Some(recents_path) = &self.recents_path {
+            let _ = self.recents.borrow().save(recents_path);
+        }
+        self.refresh_home_recents();
+        self.set_status(&format!("{} no longer exists", path.display()));
+    }
+
+    // ---- GitHub import --------------------------------------------------
+
+    /// Show the import dialog.
+    fn open_github_import(&self) {
+        self.update_ui(|ui| {
+            ui.set_github_url("".into());
+            ui.set_github_error("".into());
+            ui.set_github_busy(false);
+            ui.set_github_visible(true);
+        });
+    }
+
+    /// Clone `url` into a folder chosen by the user, then open it.
+    fn import_github(&self, url: String) {
+        let url = url.trim().to_string();
+        if url.is_empty() {
+            return;
+        }
+        let Some(name) = repo_name(&url) else {
+            self.update_ui(|ui| {
+                ui.set_github_error(
+                    "Enter a repository URL like https://github.com/user/repo".into(),
+                );
+            });
+            return;
+        };
+        let Some(parent) = rfd::FileDialog::new()
+            .set_title("Clone the repository into…")
+            .pick_folder()
+        else {
+            return;
+        };
+        self.update_ui(|ui| {
+            ui.set_github_busy(true);
+            ui.set_github_error("".into());
+        });
+        let ui_weak = self.ui.clone();
+        self.runtime.spawn_blocking(move || {
+            let destination = parent.join(&name);
+            let result = if destination.exists() {
+                Err(format!("{} already exists", destination.display()))
+            } else {
+                rustcraft_git::remote::run_git(&parent, &["clone", &url, &name])
+                    .map(|_| destination)
+                    .map_err(|err| err.to_string())
+            };
+            let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                ui.set_github_busy(false);
+                match result {
+                    Ok(destination) => {
+                        ui.set_github_visible(false);
+                        ui.invoke_github_cloned(destination.display().to_string().into());
+                    }
+                    Err(err) => ui.set_github_error(err.into()),
+                }
+            });
+        });
     }
 
     // ---- Debugger -------------------------------------------------------
@@ -3827,6 +3966,14 @@ fn launch_file_path(root: &Path) -> PathBuf {
     root.join(".rustcraft").join("launch.toml")
 }
 
+/// Repository name from a Git URL (`https://…/repo.git`, `git@host:user/repo`).
+fn repo_name(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/');
+    let last = url.rsplit(|c| c == '/' || c == ':').next()?;
+    let name = last.trim_end_matches(".git");
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 /// Drive one lldb-dap session: handshake, breakpoints and event handling.
 ///
 /// Runs on the Tokio runtime and only touches Slint through
@@ -4522,8 +4669,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn project_relative_normalizes_for_git_comparison() {
-        let root = Path::new(r"C:\work\demo");
+    fn repo_names_are_parsed_from_common_urls() {
+        assert_eq!(repo_name("https://github.com/user/demo"), Some("demo".into()));
+        assert_eq!(
+            repo_name("https://github.com/user/demo.git"),
+            Some("demo".into())
+        );
+        assert_eq!(repo_name("https://github.com/user/demo/"), Some("demo".into()));
+        assert_eq!(repo_name("git@github.com:user/demo.git"), Some("demo".into()));
+        assert_eq!(repo_name(""), None);
+        assert_eq!(repo_name(".git"), None);
+    }
+
+    #[test]
+    fn project_relative_normalizes_for_git_comparison() {        let root = Path::new(r"C:\work\demo");
         // Absolute paths inside the project are stripped to repo-relative form.
         assert_eq!(
             project_relative(root, Path::new(r"C:\work\demo\src\main.rs")),
