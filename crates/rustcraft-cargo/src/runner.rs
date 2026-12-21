@@ -37,6 +37,7 @@ pub enum CargoSubcommand {
     FmtCheck,
     Doc,
     Clean,
+    Bench,
 }
 
 impl CargoSubcommand {
@@ -51,6 +52,7 @@ impl CargoSubcommand {
             CargoSubcommand::FmtCheck => "fmt --check",
             CargoSubcommand::Doc => "doc",
             CargoSubcommand::Clean => "clean",
+            CargoSubcommand::Bench => "bench",
         }
     }
 
@@ -334,6 +336,9 @@ mod tests {
             clippy.to_args(),
             vec!["clippy", "--message-format=json", "--all-targets"]
         );
+
+        let bench = CargoRequest::new(CargoSubcommand::Bench);
+        assert_eq!(bench.to_args(), vec!["bench"]);
     }
 
     #[test]

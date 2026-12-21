@@ -76,13 +76,13 @@ Legend: ✅ done · 🟨 in progress · ☐ planned
 | ✅ | Workspace mode | dedicated AI view filling the window: conversation, model selector, task progress, tool activity, file-modification summaries, build/test results, permission requests |
 | ✅ | Seamless switching | toggled from the AI menu or the panel header; editor documents and chat state survive the switch |
 
-## Phase 9 - Debugging and advanced tooling (in progress)
+## Phase 9 - Debugging and advanced tooling (complete)
 
 | Status | Area | Details |
 | --- | --- | --- |
 | ✅ | LLDB integration | `rustcraft-debug` speaks DAP to `lldb-dap`: breakpoints (F9, gutter markers), call stack, variables and stepping controls |
 | ✅ | Debugger UI | Debug bottom tab with stack, variables, stepping controls and run configurations (`.rustcraft/launch.toml`) |
-| ☐ | Perf helpers | benchmark/perf helpers, workspace enhancements |
+| ✅ | Perf helpers | `cargo bench` in the Run menu; `Build Timings` runs `cargo build --timings` and opens the HTML report |
 
 ## Later (not part of the initial release)
 

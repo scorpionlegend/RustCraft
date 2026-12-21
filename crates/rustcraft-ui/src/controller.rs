@@ -2340,8 +2340,66 @@ impl Inner {
         *self.cargo_task.borrow_mut() = Some(handle);
     }
 
-    fn stop_cargo(&self) {
-        if let Some(handle) = self.cargo_task.borrow_mut().take() {
+    /// Run `cargo build --timings` and open the generated HTML report.
+    fn build_timings(&self) {
+        let Some(root) = self.project_root() else {
+            self.set_status("Open a Rust project first");
+            return;
+        };
+        if self.cargo_running() {
+            self.set_status("A Cargo command is already running");
+            return;
+        }
+        self.update_ui(|ui| {
+            ui.set_cargo_running(true);
+            ui.set_output_text("".into());
+            ui.set_bottom_visible(true);
+            ui.set_bottom_tab(0);
+        });
+        let ui_weak = self.ui.clone();
+        let handle = self.runtime.spawn(async move {
+            let runner = CargoRunner::new(&root);
+            let request = CargoRequest::new(CargoSubcommand::Build).arg("--timings");
+            let mut output = String::new();
+            let result = runner
+                .run(&request, |event| {
+                    if let CargoEvent::Output { line, .. } = event {
+                        output.push_str(&line);
+                        output.push('\n');
+                    }
+                })
+                .await;
+            let message = match &result {
+                Ok(_) => "Build timings ready".to_string(),
+                Err(err) => format!("cargo build --timings failed: {err}"),
+            };
+            // The newest report wins; `--timings` keeps earlier ones around.
+            let report = std::fs::read_dir(root.join("target").join("cargo-timings"))
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "html"))
+                .max_by_key(|path| path.metadata().and_then(|meta| meta.modified()).ok());
+            let opened = report
+                .as_ref()
+                .map(|path| webbrowser::open(&path.to_string_lossy()).is_ok())
+                .unwrap_or(false);
+            let message = match (opened, report) {
+                (true, Some(report)) => format!("{message}; opened {}", report.display()),
+                _ => format!("{message}; no report was opened"),
+            };
+            let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                ui.set_cargo_running(false);
+                ui.set_output_text(output.into());
+                ui.set_status_message(message.into());
+            });
+        });
+        *self.cargo_task.borrow_mut() = Some(handle);
+    }
+
+    fn stop_cargo(&self) {        if let Some(handle) = self.cargo_task.borrow_mut().take() {
             handle.abort();
             self.update_ui(|ui| {
                 ui.set_cargo_running(false);
@@ -2455,11 +2513,13 @@ impl Inner {
                 item("Check", "", "check", has_project && !running),
                 item("Test", "", "test", has_project && !running),
                 item("Run", "F5", "run", has_project && !running),
+                item("Bench", "", "bench", has_project && !running),
                 item("Debug", "", "debug", has_project && !running),
                 separator(),
                 item("Clippy", "", "clippy", has_project && !running),
                 item("Format", "", "format", has_project && !running),
                 item("Check Formatting", "", "fmt-check", has_project && !running),
+                item("Build Timings", "", "timings", has_project && !running),
                 separator(),
                 item("Stop", "", "stop", running),
             ],
@@ -2527,6 +2587,8 @@ impl Inner {
             "check" => self.start_cargo(CargoSubcommand::Check),
             "test" => self.start_cargo(CargoSubcommand::Test),
             "run" => self.start_cargo(CargoSubcommand::Run),
+            "bench" => self.start_cargo(CargoSubcommand::Bench),
+            "timings" => self.build_timings(),
             "debug" => self.start_debugging(),
             "clippy" => self.start_cargo(CargoSubcommand::Clippy),
             "format" => self.start_cargo(CargoSubcommand::Fmt),

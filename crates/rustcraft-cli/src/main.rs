@@ -75,6 +75,8 @@ enum Command {
     Test(CargoArgs),
     /// Run `cargo run`.
     Run(CargoArgs),
+    /// Run `cargo bench`.
+    Bench(CargoArgs),
     /// Run `cargo clippy`.
     Clippy(CargoArgs),
     /// Run `cargo fmt`.
@@ -219,6 +221,7 @@ fn main() -> ExitCode {
         Command::Check(args) => run_cargo(CargoSubcommand::Check, args),
         Command::Test(args) => run_cargo(CargoSubcommand::Test, args),
         Command::Run(args) => run_cargo(CargoSubcommand::Run, args),
+        Command::Bench(args) => run_cargo(CargoSubcommand::Bench, args),
         Command::Clippy(args) => run_cargo(CargoSubcommand::Clippy, args),
         Command::Fmt(args) => run_cargo(CargoSubcommand::Fmt, args),
         Command::Export { path, output } => cmd_export(&dir_or_cwd(path), &output),
