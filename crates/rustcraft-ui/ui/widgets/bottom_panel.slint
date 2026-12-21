@@ -1,4 +1,4 @@
-import { ListView, ScrollView } from "std-widgets.slint";
+import { ComboBox, ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { DiagnosticItem, GitBranchItem, GitCommitItem, GitFileItem, TerminalKey, TerminalRunData } from "../types.slint";
 import { IconButton, ToolButton } from "controls.slint";
@@ -58,6 +58,8 @@ export component BottomPanel inherits Rectangle {
     in property <string> debug-status: "";
     in property <[string]> debug-frames;
     in property <[string]> debug-variables;
+    in property <[string]> debug-configurations;
+    in property <int> debug-configuration: -1;
 
     callback debug-start();
     callback debug-stop();
@@ -66,6 +68,7 @@ export component BottomPanel inherits Rectangle {
     callback debug-next();
     callback debug-step-in();
     callback debug-step-out();
+    callback debug-configuration-changed(string);
 
     background: Theme.panel;
 
@@ -290,6 +293,13 @@ export component BottomPanel inherits Rectangle {
                     label: "Stop";
                     enabled: root.debug-running;
                     clicked => { root.debug-stop(); }
+                }
+
+                ComboBox {
+                    width: 160px;
+                    model: root.debug-configurations;
+                    current-index: root.debug-configuration;
+                    selected(value) => { root.debug-configuration-changed(value); }
                 }
 
                 Rectangle { }

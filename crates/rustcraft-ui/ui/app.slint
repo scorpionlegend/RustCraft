@@ -91,6 +91,8 @@ export component App inherits Window {
     in-out property <string> debug-status: "";
     in-out property <[string]> debug-frames;
     in-out property <[string]> debug-variables;
+    in-out property <[string]> debug-configurations;
+    in-out property <int> debug-configuration: -1;
     in-out property <[int]> breakpoint-lines;
     // Dedicated AI workspace: the assistant fills the window.
     in-out property <bool> ai-workspace: false;
@@ -198,6 +200,7 @@ export component App inherits Window {
     callback debug-next-requested();
     callback debug-step-in-requested();
     callback debug-step-out-requested();
+    callback debug-configuration-changed(string);
     callback open-project-requested();
     callback refresh-requested();
     callback bottom-tab-selected(int);
@@ -370,6 +373,8 @@ export component App inherits Window {
                             debug-status: root.debug-status;
                             debug-frames: root.debug-frames;
                             debug-variables: root.debug-variables;
+                            debug-configurations: root.debug-configurations;
+                            debug-configuration: root.debug-configuration;
                             debug-start => { root.debug-start-requested(); }
                             debug-stop => { root.debug-stop-requested(); }
                             debug-continue => { root.debug-continue-requested(); }
@@ -377,6 +382,7 @@ export component App inherits Window {
                             debug-next => { root.debug-next-requested(); }
                             debug-step-in => { root.debug-step-in-requested(); }
                             debug-step-out => { root.debug-step-out-requested(); }
+                            debug-configuration-changed(name) => { root.debug-configuration-changed(name); }
 
                             terminal-runs: root.terminal-runs;
                             terminal-cursor-line: root.terminal-cursor-line;

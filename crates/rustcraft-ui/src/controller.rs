@@ -121,6 +121,7 @@ impl AppController {
             debug_client: RefCell::new(None),
             debug_task: RefCell::new(None),
             debug_thread: Arc::new(std::sync::atomic::AtomicI64::new(1)),
+            selected_launch: RefCell::new(None),
             config: RefCell::new(config),
             config_path,
             chat: RefCell::new(chat),
@@ -179,6 +180,8 @@ struct Inner {
     debug_task: RefCell<Option<JoinHandle<()>>>,
     /// Thread of the last stop, shared with the event task.
     debug_thread: Arc<std::sync::atomic::AtomicI64>,
+    /// Name of the selected run configuration.
+    selected_launch: RefCell<Option<String>>,
     /// User configuration (permissions, providers, chat backend).
     config: RefCell<RustCraftConfig>,
     config_path: Option<PathBuf>,
@@ -401,6 +404,11 @@ fn wire(inner: &Rc<Inner>, mut chat_receiver: mpsc::UnboundedReceiver<ChatEvent>
 
     let this = inner.clone();
     ui.on_debug_step_out_requested(move || this.debug_resume("stepOut"));
+
+    let this = inner.clone();
+    ui.on_debug_configuration_changed(move |name| {
+        *this.selected_launch.borrow_mut() = Some(name.to_string());
+    });
 
     let this = inner.clone();
     ui.on_wizard_create_requested(move |name, parent, category, engine_arch| {
@@ -732,6 +740,7 @@ impl Inner {
         *self.mcp_endpoint.borrow_mut() = None;
         self.setup_native_agent();
         self.connect_opencode();
+        self.refresh_launch_configurations();
     }
 
     fn detect_toolchain(&self, root: PathBuf) {
@@ -2704,19 +2713,42 @@ impl Inner {
             self.set_status("Open a project first");
             return;
         };
-        let package = self
-            .project
+        // The selected run configuration decides what is launched; without
+        // one the package binary is debugged.
+        let launch = rustcraft_debug::LaunchFile::load(&launch_file_path(&root)).unwrap_or_default();
+        let configuration = self
+            .selected_launch
             .borrow()
             .as_ref()
-            .and_then(|project| project.manifest.package_name.clone());
-        let Some(package) = package else {
-            self.set_status("Debugging needs a root package (workspace members aren't supported)");
-            return;
+            .and_then(|name| launch.get(name).cloned())
+            .unwrap_or_default();
+
+        let program = match &configuration.program {
+            Some(program) => {
+                let path = Path::new(program);
+                if path.is_absolute() {
+                    path.to_path_buf()
+                } else {
+                    root.join(path)
+                }
+            }
+            None => {
+                let package = self
+                    .project
+                    .borrow()
+                    .as_ref()
+                    .and_then(|project| project.manifest.package_name.clone());
+                let Some(package) = package else {
+                    self.set_status(
+                        "Debugging needs a root package (workspace members aren't supported)",
+                    );
+                    return;
+                };
+                root.join("target")
+                    .join("debug")
+                    .join(format!("{package}{}", std::env::consts::EXE_SUFFIX))
+            }
         };
-        let program = root
-            .join("target")
-            .join("debug")
-            .join(format!("{package}{}", std::env::consts::EXE_SUFFIX));
         if !program.exists() {
             self.set_status(&format!(
                 "Build the project first: {} is missing",
@@ -2724,6 +2756,10 @@ impl Inner {
             ));
             return;
         }
+        let cwd = match &configuration.cwd {
+            Some(cwd) => root.join(cwd),
+            None => root.clone(),
+        };
 
         let client = match DebugClient::spawn(&self.runtime, "lldb-dap", &[]) {
             Ok(client) => Arc::new(client),
@@ -2738,7 +2774,9 @@ impl Inner {
             client.clone(),
             events,
             program,
-            root,
+            cwd,
+            configuration.args,
+            configuration.env,
             breakpoints,
             self.ui.clone(),
             self.debug_thread.clone(),
@@ -3517,6 +3555,39 @@ impl Inner {
         if index == 4 {
             self.ensure_terminal();
         }
+        if index == 5 {
+            self.refresh_launch_configurations();
+        }
+    }
+
+    /// Reload `.rustcraft/launch.toml` and show the run configurations.
+    fn refresh_launch_configurations(&self) {
+        let Some(root) = self.project_root() else {
+            return;
+        };
+        let file = rustcraft_debug::LaunchFile::load(&launch_file_path(&root)).unwrap_or_default();
+        let names: Vec<slint::SharedString> = file
+            .configurations
+            .iter()
+            .map(|configuration| configuration.name.clone().into())
+            .collect();
+        let selected = self.selected_launch.borrow().clone();
+        let index = selected
+            .and_then(|name| {
+                file.configurations
+                    .iter()
+                    .position(|configuration| configuration.name == name)
+            })
+            .map(|index| index as i32)
+            .unwrap_or(if names.is_empty() { -1 } else { 0 });
+        *self.selected_launch.borrow_mut() = file
+            .configurations
+            .get(index.max(0) as usize)
+            .map(|configuration| configuration.name.clone());
+        self.update_ui(move |ui| {
+            ui.set_debug_configurations(ModelRc::new(VecModel::from(names)));
+            ui.set_debug_configuration(index);
+        });
     }
 
     /// Start the shell on first use (or after a project switch).
@@ -3689,6 +3760,11 @@ fn apply_document_snapshot(ui: &App, snapshot: DocumentSnapshot) {
 /// Local port the in-IDE MCP endpoint listens on.
 const MCP_PORT: u16 = 8765;
 
+/// Per-project debugger run configurations.
+fn launch_file_path(root: &Path) -> PathBuf {
+    root.join(".rustcraft").join("launch.toml")
+}
+
 /// Drive one lldb-dap session: handshake, breakpoints and event handling.
 ///
 /// Runs on the Tokio runtime and only touches Slint through
@@ -3697,7 +3773,9 @@ async fn run_debug_session(
     client: Arc<DebugClient>,
     mut events: broadcast::Receiver<rustcraft_debug::Event>,
     program: PathBuf,
-    root: PathBuf,
+    cwd: PathBuf,
+    args: Vec<String>,
+    env: std::collections::BTreeMap<String, String>,
     breakpoints: Vec<(PathBuf, i32)>,
     ui: slint::Weak<App>,
     thread: Arc<std::sync::atomic::AtomicI64>,
@@ -3728,7 +3806,9 @@ async fn run_debug_session(
                 "launch",
                 serde_json::json!({
                     "program": program.to_string_lossy(),
-                    "cwd": root.to_string_lossy(),
+                    "cwd": cwd.to_string_lossy(),
+                    "args": args,
+                    "env": env,
                     "stopOnEntry": false,
                     "console": "internalConsole",
                 }),

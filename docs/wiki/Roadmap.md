@@ -81,7 +81,7 @@ Legend: ✅ done · 🟨 in progress · ☐ planned
 | Status | Area | Details |
 | --- | --- | --- |
 | ✅ | LLDB integration | `rustcraft-debug` speaks DAP to `lldb-dap`: breakpoints (F9, gutter markers), call stack, variables and stepping controls |
-| 🟨 | Debugger UI | Debug bottom tab with stack, variables and continue/pause/step buttons; run configurations still pending |
+| ✅ | Debugger UI | Debug bottom tab with stack, variables, stepping controls and run configurations (`.rustcraft/launch.toml`) |
 | ☐ | Perf helpers | benchmark/perf helpers, workspace enhancements |
 
 ## Later (not part of the initial release)

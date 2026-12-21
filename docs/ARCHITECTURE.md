@@ -45,12 +45,28 @@ overwrites an existing project. `rustcraft-project` owns the format; the IDE and
 | Editor Engine | `rustcraft-editor` | Rope text buffer, undo/redo, caret/selection session, Rust tokenizer, search & replace |
 | Rust Language Integration | `rustcraft-lsp` | LSP client for rust-analyzer: document sync, diagnostics, completion, definition, references, hover |
 | Terminal | `rustcraft-terminal` | Shell over ConPTY/pty with VT100 screen emulation and snapshots |
+| Debug Engine | `rustcraft-debug` | DAP client for `lldb-dap`: framing, request correlation, event stream, run configurations |
 | UI Layer | `rustcraft-ui` | Slint views, controller wiring, editor state |
 | External Agent Bridge | `rustcraft-cli` | Headless access to the same services for agents without MCP |
 
-Future components (planned, see ROADMAP.md): Editor Engine, Rust Language Integration (rust-analyzer
-LSP), Git Integration, Debug Engine, AI Agent Engine, Model Provider Manager, MCP Server,
-Extension System.
+Future components (planned, see ROADMAP.md): Model Provider Manager UI, Extension System.
+
+## Debugger (DAP)
+
+The IDE never links LLDB. `rustcraft-debug` speaks the Debug Adapter Protocol to an
+adapter process (`lldb-dap`), which owns the actual debugger: `Content-Length`
+framed JSON, sequence-numbered requests correlated with their responses, and a
+broadcast stream of adapter events. F9 toggles a breakpoint on the caret line,
+the Run menu starts a session against the package binary, and the Debug bottom
+tab shows the call stack, the top frame's variables and stepping controls. Run
+configurations live in `.rustcraft/launch.toml`:
+
+```toml
+[[configuration]]
+name = "server"
+args = ["--port", "8080"]
+env = { RUST_LOG = "debug" }
+```
 
 ## One tool interface for every agent
 

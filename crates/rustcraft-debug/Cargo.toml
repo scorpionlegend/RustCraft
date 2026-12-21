@@ -7,9 +7,11 @@ license.workspace = true
 description = "Debug Adapter Protocol client for RustCraft: talks to lldb-dap and other DAP adapters"
 
 [dependencies]
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
