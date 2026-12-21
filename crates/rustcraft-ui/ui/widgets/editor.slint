@@ -19,6 +19,7 @@ export component EditorPanel inherits Rectangle {
     in property <int> caret-column: 0;
     in property <int> current-line: 0;
     in property <int> max-column: 0;
+    in property <[int]> breakpoint-lines;
     in property <string> file-path: "";
     in property <bool> has-document: false;
     in property <bool> modified: false;
@@ -241,6 +242,7 @@ export component EditorPanel inherits Rectangle {
             caret-column: root.caret-column;
             current-line: root.current-line;
             max-column: root.max-column;
+            breakpoint-lines: root.breakpoint-lines;
 
             editor-command(command, text, extend) => {
                 root.editor-command(command, text, extend);

@@ -17,6 +17,8 @@ export component CodeView inherits Rectangle {
     in property <int> current-line: 0;
     in property <int> max-column: 0;
     in property <length> gutter-width: 56px;
+    /// 0-based lines of active breakpoints in this document.
+    in property <[int]> breakpoint-lines;
 
     callback editor-command(EditorCommand, string, bool);
     callback pointer-pressed(length, length, length, length, int);
@@ -119,6 +121,11 @@ export component CodeView inherits Rectangle {
                 return EventResult.accept;
             }
 
+            if (event.text == Key.F9) {
+                root.editor-command(EditorCommand.ToggleBreakpoint, "", false);
+                return EventResult.accept;
+            }
+
             if (event.text == Key.Backspace) {
                 root.editor-command(EditorCommand.Backspace, "", false);
                 return EventResult.accept;
@@ -194,6 +201,16 @@ export component CodeView inherits Rectangle {
             font-size: 12px;
             horizontal-alignment: right;
     }
+
+        // Breakpoint markers.
+        for line in root.breakpoint-lines : Rectangle {
+            x: 5px;
+            y: scroll.content-y + line * root.line-height + root.line-height / 2 - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.error;
+        }
     }
 
     scroll := ScrollView {

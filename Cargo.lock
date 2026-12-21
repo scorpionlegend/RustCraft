@@ -4529,6 +4529,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustcraft-debug"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "rustcraft-editor"
 version = "0.1.0"
 dependencies = [
@@ -4623,6 +4633,7 @@ dependencies = [
  "rustcraft-agent",
  "rustcraft-cargo",
  "rustcraft-core",
+ "rustcraft-debug",
  "rustcraft-editor",
  "rustcraft-git",
  "rustcraft-lsp",

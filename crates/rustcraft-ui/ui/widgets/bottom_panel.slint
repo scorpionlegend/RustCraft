@@ -1,7 +1,7 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { DiagnosticItem, GitBranchItem, GitCommitItem, GitFileItem, TerminalKey, TerminalRunData } from "../types.slint";
-import { IconButton } from "controls.slint";
+import { IconButton, ToolButton } from "controls.slint";
 import { GitPanel } from "git_panel.slint";
 import { TerminalPanel } from "terminal_panel.slint";
 
@@ -53,6 +53,20 @@ export component BottomPanel inherits Rectangle {
     callback git-push();
     callback git-checkout(string);
 
+    // Debugger state, driven by the DAP client in Rust.
+    in property <bool> debug-running: false;
+    in property <string> debug-status: "";
+    in property <[string]> debug-frames;
+    in property <[string]> debug-variables;
+
+    callback debug-start();
+    callback debug-stop();
+    callback debug-continue();
+    callback debug-pause();
+    callback debug-next();
+    callback debug-step-in();
+    callback debug-step-out();
+
     background: Theme.panel;
 
     VerticalLayout {
@@ -68,7 +82,7 @@ export component BottomPanel inherits Rectangle {
                 padding-right: 6px;
                 spacing: 0;
 
-                for title[i] in ["Output", "Problems", "Tests", "Git", "Terminal"] : Rectangle {
+                for title[i] in ["Output", "Problems", "Tests", "Git", "Terminal", "Debug"] : Rectangle {
                     width: 96px;
                     background: i == root.active-tab ? Theme.panel : transparent;
 
@@ -230,6 +244,110 @@ export component BottomPanel inherits Rectangle {
             }
             terminal-resized(columns, rows) => {
                 root.terminal-resized(columns, rows);
+            }
+        }
+
+        // Debugger (DAP) tab.
+        if root.active-tab == 5 : VerticalLayout {
+            spacing: 4px;
+            padding: 6px;
+
+            HorizontalLayout {
+                spacing: 4px;
+
+                ToolButton {
+                    label: "Start";
+                    accent: true;
+                    enabled: !root.debug-running;
+                    clicked => { root.debug-start(); }
+                }
+                ToolButton {
+                    label: "Continue";
+                    enabled: root.debug-running;
+                    clicked => { root.debug-continue(); }
+                }
+                ToolButton {
+                    label: "Pause";
+                    enabled: root.debug-running;
+                    clicked => { root.debug-pause(); }
+                }
+                ToolButton {
+                    label: "Step Over";
+                    enabled: root.debug-running;
+                    clicked => { root.debug-next(); }
+                }
+                ToolButton {
+                    label: "Step In";
+                    enabled: root.debug-running;
+                    clicked => { root.debug-step-in(); }
+                }
+                ToolButton {
+                    label: "Step Out";
+                    enabled: root.debug-running;
+                    clicked => { root.debug-step-out(); }
+                }
+                ToolButton {
+                    label: "Stop";
+                    enabled: root.debug-running;
+                    clicked => { root.debug-stop(); }
+                }
+
+                Rectangle { }
+
+                Text {
+                    text: root.debug-status;
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+
+                // Call stack.
+                Rectangle {
+                    width: 300px;
+
+                    ListView {
+                        for frame in root.debug-frames : Rectangle {
+                            height: frame-text.preferred-height + 2px;
+
+                            frame-text := Text {
+                                text: frame;
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                font-family: Theme.mono-font;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: 1px;
+                    background: Theme.border;
+                }
+
+                // Variables of the selected frame.
+                Rectangle {
+                    horizontal-stretch: 1;
+
+                    ListView {
+                        for variable in root.debug-variables : Rectangle {
+                            height: variable-text.preferred-height + 2px;
+
+                            variable-text := Text {
+                                text: variable;
+                                color: Theme.text;
+                                font-size: 11px;
+                                font-family: Theme.mono-font;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
             }
         }
     }

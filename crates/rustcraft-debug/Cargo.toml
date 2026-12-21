@@ -1,0 +1,15 @@
+[package]
+name = "rustcraft-debug"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Debug Adapter Protocol client for RustCraft: talks to lldb-dap and other DAP adapters"
+
+[dependencies]
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

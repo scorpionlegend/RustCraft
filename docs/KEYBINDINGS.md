@@ -57,6 +57,7 @@ allows it. Status: ✅ implemented, 🟡 planned, ➖ not applicable yet.
 | Toggle sidebar | `Ctrl+B` | ✅ (View menu) |
 | Toggle terminal | `` Ctrl+` `` | 🟡 |
 | Run | `F5` | ✅ (Run button/menu) |
+| Toggle breakpoint | `F9` | ✅ |
 | Build | `Ctrl+Shift+B` | ✅ (Build button/menu) |
 | New project | `Ctrl+Shift+N` | ✅ (menu entry) |
 | Open file | `Ctrl+O` | 🟡 (menu works) |

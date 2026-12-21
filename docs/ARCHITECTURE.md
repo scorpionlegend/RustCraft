@@ -22,8 +22,9 @@ agent-facing crates depend on core services, never the reverse.
        +------------------+
 ```
 
-Planned crates follow the same rule: `rustcraft-lsp`, `rustcraft-agent` and `rustcraft-mcp`
-depend on core, not on each other's UI.
+Planned crates follow the same rule: `rustcraft-lsp`, `rustcraft-agent`, `rustcraft-mcp`,
+`rustcraft-opencode`, `rustcraft-debug` and `rustcraft-tools` depend on core, not on each
+other's UI.
 
 ## RustCraft project bundles (.rcraft)
 

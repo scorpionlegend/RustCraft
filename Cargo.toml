@@ -14,6 +14,7 @@ members = [
     "crates/rustcraft-opencode",
     "crates/rustcraft-tools",
     "crates/rustcraft-mcp",
+    "crates/rustcraft-debug",
 ]
 
 [workspace.package]
@@ -34,6 +35,7 @@ rustcraft-agent = { path = "crates/rustcraft-agent" }
 rustcraft-opencode = { path = "crates/rustcraft-opencode" }
 rustcraft-tools = { path = "crates/rustcraft-tools" }
 rustcraft-mcp = { path = "crates/rustcraft-mcp" }
+rustcraft-debug = { path = "crates/rustcraft-debug" }
 
 anyhow = "1"
 similar = "3.3.0"

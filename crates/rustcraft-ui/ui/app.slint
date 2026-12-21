@@ -86,6 +86,12 @@ export component App inherits Window {
     in-out property <string> chat-mcp-endpoint: "";
     in-out property <string> chat-mcp-token: "";
     in-out property <[string]> chat-session-files;
+    // Debugger state shown in the Debug bottom tab.
+    in-out property <bool> debug-running: false;
+    in-out property <string> debug-status: "";
+    in-out property <[string]> debug-frames;
+    in-out property <[string]> debug-variables;
+    in-out property <[int]> breakpoint-lines;
     // Dedicated AI workspace: the assistant fills the window.
     in-out property <bool> ai-workspace: false;
     in-out property <int> chat-tab: 0;
@@ -185,6 +191,13 @@ export component App inherits Window {
     callback chat-api-key-saved(string);
     callback chat-mcp-toggle-requested();
     callback chat-workspace-toggle-requested();
+    callback debug-start-requested();
+    callback debug-stop-requested();
+    callback debug-continue-requested();
+    callback debug-pause-requested();
+    callback debug-next-requested();
+    callback debug-step-in-requested();
+    callback debug-step-out-requested();
     callback open-project-requested();
     callback refresh-requested();
     callback bottom-tab-selected(int);
@@ -279,6 +292,7 @@ export component App inherits Window {
                             caret-column: root.caret-column;
                             current-line: root.current-line;
                             max-column: root.max-column;
+                            breakpoint-lines: root.breakpoint-lines;
                             file-path: root.active-file;
                             has-document: root.has-document;
                             modified: root.document-modified;
@@ -351,6 +365,18 @@ export component App inherits Window {
                             git-pull => { root.git-pull-requested(); }
                             git-push => { root.git-push-requested(); }
                             git-checkout(branch) => { root.git-checkout-requested(branch); }
+
+                            debug-running: root.debug-running;
+                            debug-status: root.debug-status;
+                            debug-frames: root.debug-frames;
+                            debug-variables: root.debug-variables;
+                            debug-start => { root.debug-start-requested(); }
+                            debug-stop => { root.debug-stop-requested(); }
+                            debug-continue => { root.debug-continue-requested(); }
+                            debug-pause => { root.debug-pause-requested(); }
+                            debug-next => { root.debug-next-requested(); }
+                            debug-step-in => { root.debug-step-in-requested(); }
+                            debug-step-out => { root.debug-step-out-requested(); }
 
                             terminal-runs: root.terminal-runs;
                             terminal-cursor-line: root.terminal-cursor-line;

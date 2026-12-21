@@ -32,6 +32,7 @@ use rustcraft_core::{
     theme::{ThemeConfig, parse_hex_color},
     tools::{ToolContext, ToolRegistry},
 };
+use rustcraft_debug::DebugClient;
 use rustcraft_editor::{EditorSession, SearchOptions, TokenKind, highlight_rust};
 use rustcraft_git::GitRepo;
 use rustcraft_lsp::{LspClient, LspError};
@@ -116,6 +117,10 @@ impl AppController {
             mcp_task: RefCell::new(None),
             mcp_token: RefCell::new(String::new()),
             mcp_endpoint: RefCell::new(None),
+            breakpoints: RefCell::new(BTreeSet::new()),
+            debug_client: RefCell::new(None),
+            debug_task: RefCell::new(None),
+            debug_thread: Arc::new(std::sync::atomic::AtomicI64::new(1)),
             config: RefCell::new(config),
             config_path,
             chat: RefCell::new(chat),
@@ -166,6 +171,14 @@ struct Inner {
     mcp_token: RefCell<String>,
     /// Endpoint shown in the UI while the server runs.
     mcp_endpoint: RefCell<Option<String>>,
+    /// Breakpoints as (document path, 0-based line).
+    breakpoints: RefCell<BTreeSet<(PathBuf, i32)>>,
+    /// Running debug adapter, if any.
+    debug_client: RefCell<Option<Arc<DebugClient>>>,
+    /// Task streaming adapter events into the Debug tab.
+    debug_task: RefCell<Option<JoinHandle<()>>>,
+    /// Thread of the last stop, shared with the event task.
+    debug_thread: Arc<std::sync::atomic::AtomicI64>,
     /// User configuration (permissions, providers, chat backend).
     config: RefCell<RustCraftConfig>,
     config_path: Option<PathBuf>,
@@ -367,6 +380,27 @@ fn wire(inner: &Rc<Inner>, mut chat_receiver: mpsc::UnboundedReceiver<ChatEvent>
 
     let this = inner.clone();
     ui.on_chat_workspace_toggle_requested(move || this.toggle_workspace());
+
+    let this = inner.clone();
+    ui.on_debug_start_requested(move || this.start_debugging());
+
+    let this = inner.clone();
+    ui.on_debug_stop_requested(move || this.stop_debugging());
+
+    let this = inner.clone();
+    ui.on_debug_continue_requested(move || this.debug_resume("continue"));
+
+    let this = inner.clone();
+    ui.on_debug_pause_requested(move || this.debug_resume("pause"));
+
+    let this = inner.clone();
+    ui.on_debug_next_requested(move || this.debug_resume("next"));
+
+    let this = inner.clone();
+    ui.on_debug_step_in_requested(move || this.debug_resume("stepIn"));
+
+    let this = inner.clone();
+    ui.on_debug_step_out_requested(move || this.debug_resume("stepOut"));
 
     let this = inner.clone();
     ui.on_wizard_create_requested(move |name, parent, category, engine_arch| {
@@ -1145,6 +1179,10 @@ impl Inner {
             }
             EditorCommand::ShowDocumentation => {
                 self.request_documentation();
+                return;
+            }
+            EditorCommand::ToggleBreakpoint => {
+                self.toggle_breakpoint();
                 return;
             }
             EditorCommand::Find => {
@@ -1953,6 +1991,7 @@ impl Inner {
             ui.set_caret_column(0);
             ui.set_current_line(0);
             ui.set_max_column(0);
+            ui.set_breakpoint_lines(ModelRc::new(VecModel::from(Vec::<i32>::new())));
             return;
         };
 
@@ -2030,6 +2069,13 @@ impl Inner {
                 .collect()
         };
         let (caret_line, caret_column) = session.caret_line_col();
+        let breakpoint_lines: Vec<i32> = self
+            .breakpoints
+            .borrow()
+            .iter()
+            .filter(|(path, _)| *path == document.path)
+            .map(|(_, line)| *line)
+            .collect();
         let carets: Vec<CaretPos> = session
             .carets_line_col()
             .into_iter()
@@ -2049,6 +2095,7 @@ impl Inner {
         ui.set_caret_column(caret_column as i32);
         ui.set_current_line(caret_line as i32);
         ui.set_max_column(max_column);
+        ui.set_breakpoint_lines(ModelRc::new(VecModel::from(breakpoint_lines)));
     }
 
     fn save_active(&self) {
@@ -2385,6 +2432,7 @@ impl Inner {
                     has_document,
                 ),
                 item("Show Documentation", "Ctrl+Q", "show-docs", has_document),
+                item("Toggle Breakpoint", "F9", "toggle-breakpoint", has_document),
             ],
             2 => vec![
                 item("Toggle Explorer", "", "toggle-explorer", true),
@@ -2398,6 +2446,7 @@ impl Inner {
                 item("Check", "", "check", has_project && !running),
                 item("Test", "", "test", has_project && !running),
                 item("Run", "F5", "run", has_project && !running),
+                item("Debug", "", "debug", has_project && !running),
                 separator(),
                 item("Clippy", "", "clippy", has_project && !running),
                 item("Format", "", "format", has_project && !running),
@@ -2440,6 +2489,7 @@ impl Inner {
             "go-to-definition" => self.request_definition(),
             "find-references" => self.request_references(),
             "show-docs" => self.request_documentation(),
+            "toggle-breakpoint" => self.toggle_breakpoint(),
             "generate-docs" => self.start_cargo(CargoSubcommand::Doc),
             "open-docs" => self.open_documentation(),
             "clear-recents" => {
@@ -2468,6 +2518,7 @@ impl Inner {
             "check" => self.start_cargo(CargoSubcommand::Check),
             "test" => self.start_cargo(CargoSubcommand::Test),
             "run" => self.start_cargo(CargoSubcommand::Run),
+            "debug" => self.start_debugging(),
             "clippy" => self.start_cargo(CargoSubcommand::Clippy),
             "format" => self.start_cargo(CargoSubcommand::Fmt),
             "fmt-check" => self.start_cargo(CargoSubcommand::FmtCheck),
@@ -2591,6 +2642,151 @@ impl Inner {
         *self.mcp_task.borrow_mut() = Some(handle);
         self.set_status(&format!("MCP endpoint started on {endpoint}"));
         self.refresh_chat_ui();
+    }
+
+    // ---- Debugger -------------------------------------------------------
+
+    /// Add or remove a breakpoint on the caret line of the active document.
+    fn toggle_breakpoint(&self) {
+        let Some((path, line)) = self.documents.borrow().active().map(|document| {
+            let (line, _) = document.session.caret_line_col();
+            (document.path.clone(), line as i32)
+        }) else {
+            return;
+        };
+        {
+            let mut breakpoints = self.breakpoints.borrow_mut();
+            if !breakpoints.remove(&(path.clone(), line)) {
+                breakpoints.insert((path, line));
+            }
+        }
+        self.refresh_code_view();
+        self.sync_breakpoints();
+    }
+
+    /// Push the current breakpoints to a running adapter (one request per file).
+    fn sync_breakpoints(&self) {
+        let Some(client) = self.debug_client.borrow().clone() else {
+            return;
+        };
+        let mut by_file: HashMap<PathBuf, Vec<i32>> = HashMap::new();
+        for (path, line) in self.breakpoints.borrow().iter() {
+            by_file.entry(path.clone()).or_default().push(line + 1);
+        }
+        self.runtime.spawn(async move {
+            for (path, lines) in by_file {
+                let arguments = serde_json::json!({
+                    "source": { "path": path.to_string_lossy() },
+                    "breakpoints": lines
+                        .iter()
+                        .map(|line| serde_json::json!({ "line": line }))
+                        .collect::<Vec<_>>(),
+                });
+                let _ = client.request("setBreakpoints", arguments).await;
+            }
+        });
+    }
+
+    /// Start an LLDB session for the project's debug binary.
+    fn start_debugging(&self) {
+        if let Some(task) = self.debug_task.borrow().as_ref() {
+            if !task.is_finished() {
+                return;
+            }
+        }
+        // A finished session leaves stale state behind.
+        if let Some(client) = self.debug_client.borrow_mut().take() {
+            client.shutdown();
+        }
+        self.debug_task.borrow_mut().take();
+
+        let Some(root) = self.project_root() else {
+            self.set_status("Open a project first");
+            return;
+        };
+        let package = self
+            .project
+            .borrow()
+            .as_ref()
+            .and_then(|project| project.manifest.package_name.clone());
+        let Some(package) = package else {
+            self.set_status("Debugging needs a root package (workspace members aren't supported)");
+            return;
+        };
+        let program = root
+            .join("target")
+            .join("debug")
+            .join(format!("{package}{}", std::env::consts::EXE_SUFFIX));
+        if !program.exists() {
+            self.set_status(&format!(
+                "Build the project first: {} is missing",
+                program.display()
+            ));
+            return;
+        }
+
+        let client = match DebugClient::spawn(&self.runtime, "lldb-dap", &[]) {
+            Ok(client) => Arc::new(client),
+            Err(err) => {
+                self.set_status(&format!("Cannot start lldb-dap: {err}"));
+                return;
+            }
+        };
+        let events = client.subscribe();
+        let breakpoints: Vec<(PathBuf, i32)> = self.breakpoints.borrow().iter().cloned().collect();
+        let task = self.runtime.spawn(run_debug_session(
+            client.clone(),
+            events,
+            program,
+            root,
+            breakpoints,
+            self.ui.clone(),
+            self.debug_thread.clone(),
+        ));
+        *self.debug_client.borrow_mut() = Some(client);
+        *self.debug_task.borrow_mut() = Some(task);
+        self.update_ui(|ui| {
+            ui.set_bottom_visible(true);
+            ui.set_bottom_tab(5);
+            ui.set_debug_running(true);
+            ui.set_debug_status("Starting lldb-dap…".into());
+            ui.set_debug_frames(ModelRc::new(VecModel::from(Vec::<slint::SharedString>::new())));
+            ui.set_debug_variables(ModelRc::new(VecModel::from(
+                Vec::<slint::SharedString>::new(),
+            )));
+        });
+    }
+
+    /// End the debug session and clear the Debug tab.
+    fn stop_debugging(&self) {
+        if let Some(client) = self.debug_client.borrow_mut().take() {
+            client.shutdown();
+        }
+        if let Some(task) = self.debug_task.borrow_mut().take() {
+            task.abort();
+        }
+        self.update_ui(|ui| {
+            ui.set_debug_running(false);
+            ui.set_debug_status("Stopped".into());
+            ui.set_debug_frames(ModelRc::new(VecModel::from(Vec::<slint::SharedString>::new())));
+            ui.set_debug_variables(ModelRc::new(VecModel::from(
+                Vec::<slint::SharedString>::new(),
+            )));
+        });
+    }
+
+    /// Send an execution-control request (`continue`, `next`, `stepIn`, ...).
+    fn debug_resume(&self, command: &str) {
+        let Some(client) = self.debug_client.borrow().clone() else {
+            return;
+        };
+        let thread_id = self.debug_thread.load(std::sync::atomic::Ordering::SeqCst);
+        let command = command.to_string();
+        self.runtime.spawn(async move {
+            let _ = client
+                .request(&command, serde_json::json!({ "threadId": thread_id }))
+                .await;
+        });
     }
 
     /// A compact description of the open project for the agent's system
@@ -3493,8 +3689,192 @@ fn apply_document_snapshot(ui: &App, snapshot: DocumentSnapshot) {
 /// Local port the in-IDE MCP endpoint listens on.
 const MCP_PORT: u16 = 8765;
 
-/// A random bearer token for the MCP endpoint.
+/// Drive one lldb-dap session: handshake, breakpoints and event handling.
 ///
+/// Runs on the Tokio runtime and only touches Slint through
+/// `upgrade_in_event_loop`.
+async fn run_debug_session(
+    client: Arc<DebugClient>,
+    mut events: broadcast::Receiver<rustcraft_debug::Event>,
+    program: PathBuf,
+    root: PathBuf,
+    breakpoints: Vec<(PathBuf, i32)>,
+    ui: slint::Weak<App>,
+    thread: Arc<std::sync::atomic::AtomicI64>,
+) {
+    if let Err(err) = client
+        .request(
+            "initialize",
+            serde_json::json!({
+                "clientID": "rustcraft",
+                "adapterID": "lldb-dap",
+                "linesStartAt1": true,
+                "columnsStartAt1": true,
+                "pathFormat": "path",
+                "supportsVariableType": true,
+            }),
+        )
+        .await
+    {
+        set_debug_status(&ui, format!("Initialize failed: {err}"));
+        return;
+    }
+
+    // `launch` may only answer after configurationDone, so don't await it.
+    let launch_client = client.clone();
+    tokio::spawn(async move {
+        let _ = launch_client
+            .request(
+                "launch",
+                serde_json::json!({
+                    "program": program.to_string_lossy(),
+                    "cwd": root.to_string_lossy(),
+                    "stopOnEntry": false,
+                    "console": "internalConsole",
+                }),
+            )
+            .await;
+    });
+
+    loop {
+        let event = match events.recv().await {
+            Ok(event) => event,
+            Err(_) => break,
+        };
+        match event.event.as_str() {
+            "initialized" => {
+                let mut by_file: HashMap<PathBuf, Vec<i32>> = HashMap::new();
+                for (path, line) in &breakpoints {
+                    by_file.entry(path.clone()).or_default().push(line + 1);
+                }
+                for (path, lines) in by_file {
+                    let _ = client
+                        .request(
+                            "setBreakpoints",
+                            serde_json::json!({
+                                "source": { "path": path.to_string_lossy() },
+                                "breakpoints": lines
+                                    .iter()
+                                    .map(|line| serde_json::json!({ "line": line }))
+                                    .collect::<Vec<_>>(),
+                            }),
+                        )
+                        .await;
+                }
+                let _ = client
+                    .request("configurationDone", serde_json::json!({}))
+                    .await;
+                set_debug_status(&ui, "Running");
+            }
+            "stopped" => {
+                let thread_id = event.body["threadId"].as_i64().unwrap_or(1);
+                thread.store(thread_id, std::sync::atomic::Ordering::SeqCst);
+                let reason = event.body["reason"].as_str().unwrap_or("paused").to_string();
+                load_stopped_state(&client, &ui, thread_id, &reason).await;
+            }
+            "continued" => set_debug_status(&ui, "Running"),
+            "terminated" | "exited" => {
+                set_debug_status(&ui, "Terminated");
+                let _ = ui.upgrade_in_event_loop(|ui| ui.set_debug_running(false));
+                break;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Fetch the stack and the top frame's variables after a stop.
+async fn load_stopped_state(
+    client: &DebugClient,
+    ui: &slint::Weak<App>,
+    thread_id: i64,
+    reason: &str,
+) {
+    set_debug_status(ui, format!("Paused ({reason})"));
+    let Ok(stack) = client
+        .request("stackTrace", serde_json::json!({ "threadId": thread_id }))
+        .await
+    else {
+        return;
+    };
+    let frames_json = stack.body["stackFrames"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let frames: Vec<slint::SharedString> = frames_json
+        .iter()
+        .map(|frame| {
+            let id = frame["id"].as_i64().unwrap_or(0);
+            let name = frame["name"].as_str().unwrap_or("?");
+            let path = frame["source"]["path"].as_str().unwrap_or("");
+            let line = frame["line"].as_i64().unwrap_or(0);
+            if path.is_empty() {
+                format!("#{id} {name}").into()
+            } else {
+                format!("#{id} {name} - {}:{line}", short_path(path)).into()
+            }
+        })
+        .collect();
+    set_debug_frames(ui, frames);
+
+    let Some(frame_id) = frames_json.first().and_then(|frame| frame["id"].as_i64()) else {
+        return;
+    };
+    let Ok(scopes) = client
+        .request("scopes", serde_json::json!({ "frameId": frame_id }))
+        .await
+    else {
+        return;
+    };
+    let mut variables = Vec::new();
+    for scope in scopes.body["scopes"].as_array().cloned().unwrap_or_default() {
+        let reference = scope["variablesReference"].as_i64().unwrap_or(0);
+        if reference == 0 {
+            continue;
+        }
+        let Ok(list) = client
+            .request(
+                "variables",
+                serde_json::json!({ "variablesReference": reference }),
+            )
+            .await
+        else {
+            continue;
+        };
+        for variable in list.body["variables"].as_array().cloned().unwrap_or_default() {
+            let name = variable["name"].as_str().unwrap_or("?");
+            let value = variable["value"].as_str().unwrap_or("");
+            variables.push(format!("{name} = {value}").into());
+        }
+    }
+    set_debug_variables(ui, variables);
+}
+
+fn short_path(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string())
+}
+
+fn set_debug_status(ui: &slint::Weak<App>, text: impl Into<slint::SharedString>) {
+    let text = text.into();
+    let _ = ui.upgrade_in_event_loop(move |ui| ui.set_debug_status(text));
+}
+
+fn set_debug_frames(ui: &slint::Weak<App>, frames: Vec<slint::SharedString>) {
+    let _ = ui.upgrade_in_event_loop(move |ui| {
+        ui.set_debug_frames(ModelRc::new(VecModel::from(frames)));
+    });
+}
+
+fn set_debug_variables(ui: &slint::Weak<App>, variables: Vec<slint::SharedString>) {
+    let _ = ui.upgrade_in_event_loop(move |ui| {
+        ui.set_debug_variables(ModelRc::new(VecModel::from(variables)));
+    });
+}
+
+/// A random bearer token for the MCP endpoint.///
 /// Seeded from the clock and the process id (no extra dependencies): good
 /// enough for a token that only guards a loopback listener for one session.
 fn generate_token() -> String {

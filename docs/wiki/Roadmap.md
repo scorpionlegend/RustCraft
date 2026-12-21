@@ -76,12 +76,12 @@ Legend: ✅ done · 🟨 in progress · ☐ planned
 | ✅ | Workspace mode | dedicated AI view filling the window: conversation, model selector, task progress, tool activity, file-modification summaries, build/test results, permission requests |
 | ✅ | Seamless switching | toggled from the AI menu or the panel header; editor documents and chat state survive the switch |
 
-## Phase 9 - Debugging and advanced tooling (planned)
+## Phase 9 - Debugging and advanced tooling (in progress)
 
 | Status | Area | Details |
 | --- | --- | --- |
-| ☐ | LLDB integration | breakpoints, call stack, variables, stepping |
-| ☐ | Debugger UI | debugger panel and run configurations |
+| ✅ | LLDB integration | `rustcraft-debug` speaks DAP to `lldb-dap`: breakpoints (F9, gutter markers), call stack, variables and stepping controls |
+| 🟨 | Debugger UI | Debug bottom tab with stack, variables and continue/pause/step buttons; run configurations still pending |
 | ☐ | Perf helpers | benchmark/perf helpers, workspace enhancements |
 
 ## Later (not part of the initial release)
