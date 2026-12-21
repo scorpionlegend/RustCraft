@@ -49,7 +49,7 @@ overwrites an existing project. `rustcraft-project` owns the format; the IDE and
 | UI Layer | `rustcraft-ui` | Slint views, controller wiring, editor state |
 | External Agent Bridge | `rustcraft-cli` | Headless access to the same services for agents without MCP |
 
-Future components (planned, see ROADMAP.md): Model Provider Manager UI, Extension System.
+Future components (planned, see ROADMAP.md): Model Provider Manager UI, Plugin System.
 
 ## Debugger (DAP)
 

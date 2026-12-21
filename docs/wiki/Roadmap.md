@@ -84,11 +84,16 @@ Legend: ✅ done · 🟨 in progress · ☐ planned
 | ✅ | Debugger UI | Debug bottom tab with stack, variables, stepping controls and run configurations (`.rustcraft/launch.toml`) |
 | ✅ | Perf helpers | `cargo bench` in the Run menu; `Build Timings` runs `cargo build --timings` and opens the HTML report |
 
-## Later (not part of the initial release)
+## Phase 10 - Plugin system (planned)
 
 | Status | Area | Details |
 | --- | --- | --- |
-| ☐ | Extension system | third-party extensions. The architecture keeps components loosely coupled and permission oriented so an extension API, loader and marketplace can be added without restructuring. Extensions are explicitly **out of scope** for the initial release. |
+| ☐ | Plugin API | stable interfaces over the shared tool, permission and event model |
+| ☐ | Discovery and loader | load plugins from the user plugin directory, version checks, enable/disable |
+| ☐ | Capability sandboxing | plugins follow the same permission rules and project path sandbox as built-in tools |
+| ☐ | Plugin manager UI | install, enable/disable, configure and remove plugins |
+| ☐ | Marketplace | browse and install plugins |
+| ☐ | Naming pass | rename the wizard's "extension" scaffold and remaining extension references to plugins |
 
 ## Principles
 
