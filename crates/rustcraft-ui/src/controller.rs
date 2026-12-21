@@ -38,6 +38,7 @@ use rustcraft_git::GitRepo;
 use rustcraft_lsp::{LspClient, LspError};
 use rustcraft_mcp::McpServer;
 use rustcraft_opencode::{OpenCodeClient, OpenCodeEvent, PermissionDecision};
+use rustcraft_plugin::PluginHost;
 use rustcraft_project::{
     ARCHIVE_EXTENSION, CreateProjectRequest, EngineArch, ProjectCategory, RustProject,
     create_project, export_project, import_project, scan_file_tree, template_preview, toolchain,
@@ -118,6 +119,7 @@ impl AppController {
             mcp_token: RefCell::new(String::new()),
             mcp_endpoint: RefCell::new(None),
             breakpoints: RefCell::new(BTreeSet::new()),
+            plugins: RefCell::new(PluginHost::new()),
             debug_client: RefCell::new(None),
             debug_task: RefCell::new(None),
             debug_thread: Arc::new(std::sync::atomic::AtomicI64::new(1)),
@@ -174,6 +176,8 @@ struct Inner {
     mcp_endpoint: RefCell<Option<String>>,
     /// Breakpoints as (document path, 0-based line).
     breakpoints: RefCell<BTreeSet<(PathBuf, i32)>>,
+    /// Registered plugins and their contributed tools.
+    plugins: RefCell<PluginHost>,
     /// Running debug adapter, if any.
     debug_client: RefCell<Option<Arc<DebugClient>>>,
     /// Task streaming adapter events into the Debug tab.
@@ -2668,6 +2672,16 @@ impl Inner {
             .map(|project| project.root().to_path_buf())
     }
 
+    /// Tools available to every agent: the built-in set plus plugin tools.
+    fn tool_registry(&self) -> ToolRegistry {
+        let mut registry = ToolRegistry::new();
+        register_default_tools(&mut registry);
+        for tool in self.plugins.borrow().tools().list() {
+            registry.register(tool);
+        }
+        registry
+    }
+
     /// Toggle the dedicated AI workspace (assistant fills the window).
     fn toggle_workspace(&self) {
         self.update_ui(|ui| ui.set_ai_workspace(!ui.get_ai_workspace()));
@@ -2709,8 +2723,7 @@ impl Inner {
         };
         let _ = listener.set_nonblocking(true);
 
-        let mut registry = ToolRegistry::new();
-        register_default_tools(&mut registry);
+        let registry = self.tool_registry();
         let context = ToolContext::new(&root, permissions, events).with_proposals(proposals);
         let server = Arc::new(McpServer::with_context(registry, context));
         let token = generate_token();
@@ -3735,8 +3748,7 @@ impl Inner {
             self.refresh_chat_ui();
             return;
         };
-        let mut registry = ToolRegistry::new();
-        register_default_tools(&mut registry);
+        let registry = self.tool_registry();
         let engine = AgentEngine::new(
             Arc::new(provider),
             Arc::new(registry),

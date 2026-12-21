@@ -15,6 +15,7 @@ members = [
     "crates/rustcraft-tools",
     "crates/rustcraft-mcp",
     "crates/rustcraft-debug",
+    "crates/rustcraft-plugin",
 ]
 # `cargo run` at the root launches the IDE; the CLI is run with
 # `cargo run -p rustcraft-cli` and every crate still builds with
@@ -40,6 +41,7 @@ rustcraft-opencode = { path = "crates/rustcraft-opencode" }
 rustcraft-tools = { path = "crates/rustcraft-tools" }
 rustcraft-mcp = { path = "crates/rustcraft-mcp" }
 rustcraft-debug = { path = "crates/rustcraft-debug" }
+rustcraft-plugin = { path = "crates/rustcraft-plugin" }
 
 anyhow = "1"
 similar = "3.3.0"

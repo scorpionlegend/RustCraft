@@ -20,6 +20,7 @@ rustcraft-git.workspace = true
 rustcraft-lsp.workspace = true
 rustcraft-mcp.workspace = true
 rustcraft-opencode.workspace = true
+rustcraft-plugin.workspace = true
 rustcraft-project.workspace = true
 rustcraft-terminal.workspace = true
 rustcraft-tools.workspace = true

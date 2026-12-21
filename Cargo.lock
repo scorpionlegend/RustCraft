@@ -4592,6 +4592,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustcraft-plugin"
+version = "0.1.0"
+dependencies = [
+ "ron",
+ "rustcraft-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "walkdir",
+ "zip",
+]
+
+[[package]]
 name = "rustcraft-project"
 version = "0.1.0"
 dependencies = [
@@ -4641,6 +4656,7 @@ dependencies = [
  "rustcraft-lsp",
  "rustcraft-mcp",
  "rustcraft-opencode",
+ "rustcraft-plugin",
  "rustcraft-project",
  "rustcraft-terminal",
  "rustcraft-tools",

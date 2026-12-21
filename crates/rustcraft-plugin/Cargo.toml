@@ -1,0 +1,20 @@
+[package]
+name = "rustcraft-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Plugin API and .rcpx package format for RustCraft"
+
+[dependencies]
+rustcraft-core.workspace = true
+ron.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+walkdir.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile = "3"
