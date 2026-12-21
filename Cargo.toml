@@ -16,6 +16,10 @@ members = [
     "crates/rustcraft-mcp",
     "crates/rustcraft-debug",
 ]
+# `cargo run` at the root launches the IDE; the CLI is run with
+# `cargo run -p rustcraft-cli` and every crate still builds with
+# `cargo build/test --workspace`.
+default-members = ["crates/rustcraft-ui"]
 
 [workspace.package]
 version = "0.1.0"
