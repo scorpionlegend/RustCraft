@@ -294,8 +294,8 @@
 
       function syncIcons() {
         var dark = root.dataset.theme === 'dark';
-        if (sun) sun.hidden = !dark;
-        if (moon) moon.hidden = dark;
+        if (sun) sun.toggleAttribute('hidden', !dark);
+        if (moon) moon.toggleAttribute('hidden', dark);
       }
 
       syncIcons();
