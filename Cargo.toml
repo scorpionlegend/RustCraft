@@ -42,7 +42,7 @@ rustcraft-tools = { path = "crates/rustcraft-tools" }
 rustcraft-mcp = { path = "crates/rustcraft-mcp" }
 rustcraft-debug = { path = "crates/rustcraft-debug" }
 rustcraft-plugin = { path = "crates/rustcraft-plugin" }
-rcpl-runtime = { git = "https://github.com/scorpionlegend/RustCraft-PL", rev = "fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5" }
+rcpl-runtime = "=1.0.0"
 
 anyhow = "1"
 similar = "3.3.0"

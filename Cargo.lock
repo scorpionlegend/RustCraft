@@ -4192,13 +4192,15 @@ dependencies = [
 
 [[package]]
 name = "rcpl-abi"
-version = "0.1.0"
-source = "git+https://github.com/scorpionlegend/RustCraft-PL?rev=fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5#fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e0e6b0f8841703947b26d76d0a05e6deb2d61eea0ab465e9925ad207e1fd1cd"
 
 [[package]]
 name = "rcpl-dependencies"
-version = "0.1.0"
-source = "git+https://github.com/scorpionlegend/RustCraft-PL?rev=fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5#fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ab60863c3437c451bd03b5136ab5a24efb1d952f64203dfeee0ed23007432f0"
 dependencies = [
  "rcpl-metadata",
  "semver",
@@ -4206,21 +4208,24 @@ dependencies = [
 
 [[package]]
 name = "rcpl-loader"
-version = "0.1.0"
-source = "git+https://github.com/scorpionlegend/RustCraft-PL?rev=fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5#fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2bce52f92cf1ee8c1ef1ab239a56610d40fbfa10e4c40833f958e6795315c54"
 
 [[package]]
 name = "rcpl-metadata"
-version = "0.1.0"
-source = "git+https://github.com/scorpionlegend/RustCraft-PL?rev=fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5#fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37f1cd01d3dd57e0f618ad9b7e72dd6e1746eb0b519f6028fa0dabec420fe7f9"
 dependencies = [
  "semver",
 ]
 
 [[package]]
 name = "rcpl-runtime"
-version = "0.1.0"
-source = "git+https://github.com/scorpionlegend/RustCraft-PL?rev=fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5#fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40d8c97c57f43ca71ae16f7b76a600ece23bd4aaa561be5eabd9cee0c5c18b4a"
 dependencies = [
  "rcpl-abi",
  "rcpl-dependencies",
