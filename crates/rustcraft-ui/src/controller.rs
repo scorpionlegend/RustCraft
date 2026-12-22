@@ -2542,10 +2542,6 @@ impl Inner {
                 item("Undo", "Ctrl+Z", "undo", has_document),
                 item("Redo", "Ctrl+Y", "redo", has_document),
                 separator(),
-                item("Cut", "Ctrl+X", "cut", false),
-                item("Copy", "Ctrl+C", "copy", false),
-                item("Paste", "Ctrl+V", "paste", false),
-                separator(),
                 item("Find…", "Ctrl+F", "find", true),
                 item("Replace…", "Ctrl+H", "replace", true),
                 separator(),
@@ -2591,16 +2587,12 @@ impl Inner {
                 item("Plugins…", "", "plugins", true),
                 item("Generate Documentation", "", "generate-docs", has_project),
                 item("Open Documentation", "", "open-docs", has_project),
-                item("Settings…", "", "settings", false),
             ],
             5 => vec![
-                item("New Chat", "", "new-chat", false),
                 item("AI Workspace", "", "ai-workspace", true),
-                item("Manage Providers…", "", "manage-providers", false),
             ],
             _ => vec![
                 item("About RustCraft", "", "about", true),
-                item("Documentation", "", "documentation", false),
             ],
         }
     }
