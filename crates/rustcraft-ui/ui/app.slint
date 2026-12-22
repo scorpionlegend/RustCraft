@@ -15,6 +15,7 @@ import { StatusBar } from "widgets/status_bar.slint";
 import { NewProjectDialog } from "widgets/new_project_dialog.slint";
 import { HomeView } from "widgets/home.slint";
 import { GithubImportDialog } from "widgets/github_import_dialog.slint";
+import { AboutDialog } from "widgets/about_dialog.slint";
 import { ToolchainDialog } from "widgets/toolchain_dialog.slint";
 
 export component App inherits Window {
@@ -118,6 +119,10 @@ export component App inherits Window {
     in-out property <string> github-url: "";
     in-out property <bool> github-busy: false;
     in-out property <string> github-error: "";
+
+    // ---- About dialog ----
+    in-out property <bool> about-visible: false;
+    in-out property <string> about-version: "0.1.0";
 
     // ---- New Project wizard ----
     in-out property <bool> wizard-visible: false;    in-out property <string> wizard-name: "";
@@ -225,6 +230,7 @@ export component App inherits Window {
     callback github-import-requested(string);
     callback github-cancel-requested();
     callback github-cloned(string);
+    callback about-close-requested();
 
     callback wizard-create-requested(string, string, int, int);    callback wizard-cancel-requested();
     callback wizard-browse-requested(string);
@@ -540,6 +546,15 @@ export component App inherits Window {
 
         import-requested(url) => { root.github-import-requested(url); }
         cancel-requested => { root.github-cancel-requested(); }
+    }
+
+    // About dialog with the attribution section.
+    if root.about-visible : AboutDialog {
+        width: root.width;
+        height: root.height;
+
+        version: root.about-version;
+        close-requested => { root.about-close-requested(); }
     }
 
     // Toolchain manager, above everything else.

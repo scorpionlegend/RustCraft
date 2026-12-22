@@ -439,6 +439,9 @@ fn wire(inner: &Rc<Inner>, mut chat_receiver: mpsc::UnboundedReceiver<ChatEvent>
     ui.on_github_cloned(move |path| this.open_project(Path::new(path.as_str())));
 
     let this = inner.clone();
+    ui.on_about_close_requested(move || this.update_ui(|ui| ui.set_about_visible(false)));
+
+    let this = inner.clone();
     ui.on_wizard_create_requested(move |name, parent, category, engine_arch| {
         this.create_project_from_wizard(name.as_str(), parent.as_str(), category, engine_arch)
     });
@@ -556,6 +559,7 @@ impl Inner {
             ui.set_problems(ModelRc::new(VecModel::from(Vec::<DiagnosticItem>::new())));
             ui.set_chat(ModelRc::new(VecModel::from(Vec::<ChatMessage>::new())));
             ui.set_menu_items(ModelRc::new(VecModel::from(Vec::<MenuItemData>::new())));
+            ui.set_about_version(env!("CARGO_PKG_VERSION").into());
         });
         self.initialize_wizard();
         self.refresh_chat_ui();
@@ -2644,9 +2648,7 @@ impl Inner {
                 });
                 self.restart_terminal();
             }
-            "about" => {
-                self.set_status("RustCraft 0.1.0 - Rust IDE with first-class AI agent integration")
-            }
+            "about" => self.update_ui(|ui| ui.set_about_visible(true)),
             other => self.set_status(&format!("'{other}' is not available yet")),
         }
     }

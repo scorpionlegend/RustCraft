@@ -31,11 +31,13 @@ use tokio::sync::broadcast;
 mod native;
 pub mod discovery;
 pub mod package;
+pub mod sandbox;
 
 pub use discovery::{Discovery, InstalledPackage, discover};
 pub use native::{
     NativePluginError, NativePluginHost, NativeServiceProvider, RustCraftHostAdapter,
 };
+pub use sandbox::{approved_capabilities, ide_capability};
 
 pub use package::{
     FORMAT_NAME, FORMAT_VERSION, MANIFEST_NAME, PLUGIN_EXTENSION, PackageError, PluginManifest,

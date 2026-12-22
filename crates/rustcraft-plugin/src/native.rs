@@ -347,6 +347,32 @@ impl NativePluginHost {
         Ok(self.manager.activate(id)?)
     }
 
+    /// Activate a registered plugin after checking its requested capabilities
+    /// against the IDE's permission rules.
+    ///
+    /// This is the sandbox gate: a capability is granted only when it maps to
+    /// a known IDE capability whose rule is `Allow`. Unknown names or rules
+    /// that still need consent fail closed with
+    /// [`NativePluginError::CapabilitiesNotApproved`].
+    pub fn activate_with_policy(
+        &mut self,
+        id: &PluginId,
+        permissions: &rustcraft_core::permissions::PermissionManager,
+    ) -> Result<Vec<PluginId>, NativePluginError> {
+        let record = self
+            .manager
+            .plugins()
+            .find(|record| record.metadata().id == *id)
+            .ok_or_else(|| NativePluginError::NotRegistered(id.to_string()))?;
+        let mut requested = record.metadata().capabilities.clone();
+        if let Some(manifest) = self.manifests.get(id) {
+            requested.extend(manifest.capabilities.iter().cloned());
+        }
+        let approved = crate::sandbox::approved_capabilities(permissions, &requested)
+            .map_err(NativePluginError::CapabilitiesNotApproved)?;
+        self.activate(id, &approved)
+    }
+
     /// Shut down native plugins in dependency-safe order.
     pub fn shutdown(&mut self) -> rcpl_runtime::ShutdownReport {
         self.manager.shutdown_all()

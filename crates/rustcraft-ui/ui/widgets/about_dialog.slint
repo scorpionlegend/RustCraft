@@ -1,0 +1,88 @@
+import { Theme } from "../theme.slint";
+import { HSeparator, ToolButton } from "controls.slint";
+
+// About dialog: version, description and attributions (e.g. the Rust logo).
+export component AboutDialog inherits Rectangle {
+    in property <string> version: "0.1.0";
+
+    callback close-requested();
+
+    // Dim the window behind the card.
+    background: #00000080;
+
+    card := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 80px, 560px);
+        height: content.preferred-height + 32px;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: 6px;
+
+        content := VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+
+            Text {
+                text: "RustCraft " + root.version;
+                color: Theme.text;
+                font-size: 16px;
+                font-weight: 600;
+            }
+
+            Text {
+                text: "A Rust IDE with first-class AI agent integration, built with Rust and Slint.";
+                color: Theme.text-muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            HSeparator { }
+
+            Text {
+                text: "Attribution";
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 600;
+            }
+
+            Text {
+                text: "RustCraft is an independent, third-party IDE for the Rust programming language. It is not affiliated with, endorsed by, or sponsored by the Rust Foundation or the Rust Project.";
+                color: Theme.text-muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: "The Rust logo is licensed under the Creative Commons Attribution 4.0 International License (CC-BY 4.0). The logo may be modified under the terms of that license; any modifications used in RustCraft are made by the RustCraft project.";
+                color: Theme.text-muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: "Attribution: “Rust Logo” © Rust Foundation, used under CC-BY 4.0.";
+                color: Theme.text-faint;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: "License: https://creativecommons.org/licenses/by/4.0/";
+                color: Theme.accent;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                Rectangle { }
+                ToolButton {
+                    label: "Close";
+                    accent: true;
+                    clicked => { root.close-requested(); }
+                }
+            }
+        }
+    }
+}
