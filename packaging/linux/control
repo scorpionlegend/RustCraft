@@ -1,0 +1,11 @@
+Package: rustcraft
+Version: __VERSION__
+Section: devel
+Priority: optional
+Architecture: amd64
+Maintainer: scorpionlegend <scorpionlegend@users.noreply.github.com>
+Depends: libc6, libfontconfig1, libxkbcommon0
+Description: Rust IDE with AI agent integration
+ RustCraft is a Rust IDE inspired by VS Code, with a permission-gated
+ AI agent, Cargo tooling, a debugger, a plugin system and an integrated
+ terminal.

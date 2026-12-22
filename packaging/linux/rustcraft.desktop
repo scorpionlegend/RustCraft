@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=RustCraft
+Comment=Rust IDE with AI agent integration
+Exec=rustcraft
+Icon=rustcraft
+Terminal=false
+Categories=Development;IDE;
+Keywords=Rust;IDE;Editor;
+StartupWMClass=RustCraft

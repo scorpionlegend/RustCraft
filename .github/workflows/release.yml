@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to attach the executables to
+        description: Existing release tag to attach the installers to
         required: true
         default: v0.1.0
 
@@ -32,37 +32,158 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Read the workspace version
+        id: version
+        shell: bash
+        run: echo "version=$(grep -m1 '^version = ' Cargo.toml | cut -d'\"' -f2)" >> "$GITHUB_OUTPUT"
+
       - name: Install Linux GUI dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev rpm
 
       - name: Build the IDE
         run: cargo build --release -p rustcraft-ui
 
-      - name: Package (Windows)
+      # ---- Windows: setup.exe (NSIS), .msi (WiX) and a portable zip ----
+      - name: Package Windows installers
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $v = "${{ steps.version.outputs.version }}"
+          choco install nsis wixtoolset --no-progress -y
           New-Item -ItemType Directory -Force staging | Out-Null
           Copy-Item target/release/rustcraft.exe staging/
           Copy-Item README.md staging/
-          Compress-Archive -Path staging/* -DestinationPath rustcraft-${{ matrix.platform }}.zip
+          Compress-Archive -Path staging/* -DestinationPath "rustcraft-windows-x86_64.zip" -Force
+          makensis -DVERSION=$v packaging/windows/installer.nsi
+          New-Item -ItemType Directory -Force obj | Out-Null
+          candle.exe -nologo -arch x64 -dSourceRoot="$PWD" -dVersion=$v -out obj\product.wixobj packaging\windows\product.wxs
+          light.exe -nologo -out "RustCraft_${v}_x64_en-US.msi" obj\product.wixobj
 
-      - name: Package (macOS/Linux)
-        if: runner.os != 'Windows'
+      # ---- macOS: RustCraft.app, .dmg, .pkg and an app zip ----
+      - name: Package macOS installers
+        if: runner.os == 'macOS'
         run: |
+          set -euo pipefail
+          V="${{ steps.version.outputs.version }}"
+          APP=RustCraft.app
+          rm -rf "$APP" icon.iconset dmg-root
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" icon.iconset
+          cp target/release/rustcraft "$APP/Contents/MacOS/RustCraft"
+          sed "s/__VERSION__/$V/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
+
+          sips -z 16 16 assets/app-icon.png --out icon.iconset/icon_16x16.png >/dev/null
+          sips -z 32 32 assets/app-icon.png --out icon.iconset/icon_16x16@2x.png >/dev/null
+          sips -z 32 32 assets/app-icon.png --out icon.iconset/icon_32x32.png >/dev/null
+          sips -z 64 64 assets/app-icon.png --out icon.iconset/icon_32x32@2x.png >/dev/null
+          sips -z 128 128 assets/app-icon.png --out icon.iconset/icon_128x128.png >/dev/null
+          sips -z 256 256 assets/app-icon.png --out icon.iconset/icon_128x128@2x.png >/dev/null
+          sips -z 256 256 assets/app-icon.png --out icon.iconset/icon_256x256.png >/dev/null
+          sips -z 512 512 assets/app-icon.png --out icon.iconset/icon_256x256@2x.png >/dev/null
+          sips -z 512 512 assets/app-icon.png --out icon.iconset/icon_512x512.png >/dev/null
+          iconutil -c icns icon.iconset -o "$APP/Contents/Resources/RustCraft.icns"
+
+          ditto -c -k --keepParent "$APP" "RustCraft_${V}_aarch64.app.zip"
+
+          mkdir -p dmg-root
+          cp -R "$APP" dmg-root/
+          ln -s /Applications dmg-root/Applications
+          hdiutil create -volname "RustCraft" -srcfolder dmg-root -ov -format UDZO "RustCraft_${V}_aarch64.dmg"
+
+          pkgbuild --component "$APP" --install-location /Applications \
+            --identifier com.scorpionlegend.rustcraft --version "$V" RustCraft-component.pkg
+          productbuild --package RustCraft-component.pkg "RustCraft_${V}_aarch64.pkg"
+
+      # ---- Linux: .deb, .rpm, AppImage and a portable tarball ----
+      - name: Package Linux installers
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          V="${{ steps.version.outputs.version }}"
+
+          # Debian package
+          ROOT=deb-root
+          rm -rf "$ROOT"
+          install -Dm755 target/release/rustcraft "$ROOT/usr/bin/rustcraft"
+          install -Dm644 packaging/linux/rustcraft.desktop "$ROOT/usr/share/applications/rustcraft.desktop"
+          install -Dm644 assets/app-icon.png "$ROOT/usr/share/icons/hicolor/256x256/apps/rustcraft.png"
+          mkdir -p "$ROOT/DEBIAN"
+          sed "s/__VERSION__/$V/g" packaging/linux/control > "$ROOT/DEBIAN/control"
+          dpkg-deb --build "$ROOT" "rustcraft_${V}_amd64.deb"
+
+          # Portable tarball
+          rm -rf staging
           mkdir -p staging
           cp target/release/rustcraft staging/
           cp README.md staging/
-          tar -czf rustcraft-${{ matrix.platform }}.tar.gz -C staging .
+          tar -czf rustcraft-linux-x86_64.tar.gz -C staging .
 
-      - name: Attach to the release
+          # RPM package
+          TOP="$PWD/rpmbuild"
+          rm -rf "$TOP"
+          mkdir -p "$TOP"/{SOURCES,SPECS,BUILD,RPMS,SRPMS}
+          cp target/release/rustcraft packaging/linux/rustcraft.desktop assets/app-icon.png "$TOP/SOURCES/"
+          sed "s/__VERSION__/$V/g" packaging/linux/rustcraft.spec > "$TOP/SPECS/rustcraft.spec"
+          rpmbuild -bb --define "_topdir $TOP" "$TOP/SPECS/rustcraft.spec"
+          cp "$TOP"/RPMS/*/*.rpm .
+
+          # AppImage
+          APPDIR=AppDir
+          rm -rf "$APPDIR"
+          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/icons/hicolor/256x256/apps"
+          cp target/release/rustcraft "$APPDIR/usr/bin/"
+          cp assets/app-icon.png "$APPDIR/rustcraft.png"
+          cp packaging/linux/rustcraft.desktop "$APPDIR/rustcraft.desktop"
+          printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' 'exec "$HERE/usr/bin/rustcraft" "$@"' > "$APPDIR/AppRun"
+          chmod +x "$APPDIR/AppRun"
+          wget -q https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage -O appimagetool
+          chmod +x appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool --no-appstream "$APPDIR" "RustCraft_${V}_amd64.AppImage"
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.platform }}
+          if-no-files-found: warn
+          path: |
+            RustCraft_*
+            rustcraft_*
+            rustcraft-*
+
+  release:
+    name: Publish the release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List the installers
+        run: ls -l dist
+
+      - name: Attach installers to the release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
-          files: |
-            rustcraft-${{ matrix.platform }}.zip
-            rustcraft-${{ matrix.platform }}.tar.gz
+          name: RustCraft ${{ inputs.tag || github.ref_name }}
+          body: |
+            RustCraft is a Rust IDE inspired by VS Code, built with Rust and Slint.
+
+            Downloads
+            - Windows: setup.exe (NSIS), .msi (WiX) or the portable .zip
+            - macOS: .dmg, .pkg or the app .zip
+            - Linux: .deb, .rpm, .AppImage or the portable .tar.gz
+
+            The macOS and Windows installers are unsigned, so macOS Gatekeeper
+            and Windows SmartScreen may show a warning.
+
+            RustCraft is an independent, third-party IDE. It is not affiliated
+            with, endorsed by, or sponsored by the Rust Foundation or the Rust
+            Project. The Rust logo is used under CC-BY 4.0; see Help > About
+            for the full attribution.
+          files: dist/*
           fail_on_unmatched_files: false

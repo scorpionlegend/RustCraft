@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="RustCraft" Language="1033" Version="$(var.Version)"
+           Manufacturer="RustCraft"
+           UpgradeCode="{9B1C6F42-7A3D-4E58-B2C9-1D4A8E6F0C73}">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="Rust IDE with AI agent integration" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of RustCraft is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon" SourceFile="$(var.SourceRoot)\assets\app-icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="RustCraft">
+          <Component Id="MainExecutable" Guid="{2F7E5A18-4C6B-4D93-A0E2-7B9C3D5F1A84}">
+            <File Id="RustCraftExe" Source="$(var.SourceRoot)\target\release\rustcraft.exe" KeyPath="yes" />
+            <Shortcut Id="AppShortcut" Directory="ProgramMenuDir" Name="RustCraft"
+                      Target="[INSTALLFOLDER]rustcraft.exe" WorkingDirectory="INSTALLFOLDER"
+                      Icon="AppIcon" />
+            <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="RustCraft"
+                      Target="[INSTALLFOLDER]rustcraft.exe" WorkingDirectory="INSTALLFOLDER"
+                      Icon="AppIcon" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ProgramMenuDir" Name="RustCraft" />
+      </Directory>
+      <Directory Id="DesktopFolder" />
+    </Directory>
+
+    <Feature Id="MainFeature" Title="RustCraft" Level="1">
+      <ComponentRef Id="MainExecutable" />
+    </Feature>
+  </Product>
+</Wix>
