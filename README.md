@@ -57,4 +57,8 @@ cargo test --workspace
 
 ## License
 
-MIT OR Apache-2.0
+RustCraft's own code is MIT OR Apache-2.0.
+
+The distributed application bundles [Slint](https://slint.dev), Copyright © SixtyFPS GmbH,
+under the GNU General Public License v3.0. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+and [LICENSES/GPL-3.0-only.txt](LICENSES/GPL-3.0-only.txt).
