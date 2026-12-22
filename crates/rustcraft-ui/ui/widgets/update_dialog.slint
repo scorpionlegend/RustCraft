@@ -1,0 +1,102 @@
+import { Theme } from "../theme.slint";
+import { ToolButton } from "controls.slint";
+
+// Update check result: current/available version, release notes and the
+// platform-matched installer. Mirrors the Craft updater dialog.
+export component UpdateDialog inherits Rectangle {
+    in property <string> current-version: "";
+    in property <string> version: "";
+    in property <string> notes: "";
+    in property <bool> available: false;
+    in property <bool> can-install: false;
+    in property <bool> installing: false;
+
+    callback releases-requested();
+    callback recheck-requested();
+    callback install-requested();
+    callback close-requested();
+
+    background: #00000080;
+
+    card := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 80px, 540px);
+        height: content.preferred-height + 32px;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: 6px;
+
+        content := VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+
+            Text {
+                text: "Check for Updates";
+                color: Theme.text;
+                font-size: 16px;
+                font-weight: 600;
+            }
+
+            Text {
+                text: "RustCraft " + root.current-version;
+                color: Theme.text-muted;
+                font-size: 12px;
+            }
+
+            Text {
+                text: root.installing
+                    ? "Downloading the installer… RustCraft will stay open until it starts."
+                    : root.available
+                        ? "Version " + root.version + " is available."
+                        : "You're up to date.";
+                color: Theme.text;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            if root.notes != "" : Text {
+                text: root.notes;
+                color: Theme.text-faint;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            if root.available && !root.installing : Text {
+                text: root.can-install
+                    ? "Save your work before updating. The installer for this platform will open when the download finishes."
+                    : "No installer matches this platform. Use Releases to download one manually.";
+                color: Theme.text-faint;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle { }
+                ToolButton {
+                    label: "Releases";
+                    enabled: !root.installing;
+                    clicked => { root.releases-requested(); }
+                }
+                ToolButton {
+                    label: "Check Again";
+                    enabled: !root.installing;
+                    clicked => { root.recheck-requested(); }
+                }
+                if root.available : ToolButton {
+                    label: root.installing ? "Downloading…" : "Download & Install";
+                    accent: true;
+                    enabled: root.can-install && !root.installing;
+                    clicked => { root.install-requested(); }
+                }
+                ToolButton {
+                    label: "Close";
+                    enabled: !root.installing;
+                    clicked => { root.close-requested(); }
+                }
+            }
+        }
+    }
+}

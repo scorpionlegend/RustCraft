@@ -448,6 +448,25 @@ fn wire(inner: &Rc<Inner>, mut chat_receiver: mpsc::UnboundedReceiver<ChatEvent>
     ui.on_about_close_requested(move || this.update_ui(|ui| ui.set_about_visible(false)));
 
     let this = inner.clone();
+    ui.on_update_close_requested(move || this.update_ui(|ui| ui.set_update_visible(false)));
+
+    let this = inner.clone();
+    ui.on_update_recheck_requested(move || this.check_updates());
+
+    let this = inner.clone();
+    ui.on_update_install_requested(move || this.install_update());
+
+    let ui_weak = inner.ui.clone();
+    ui.on_update_releases_requested(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            let url = ui.get_update_url();
+            if !url.is_empty() {
+                let _ = webbrowser::open(url.as_str());
+            }
+        }
+    });
+
+    let this = inner.clone();
     ui.on_plugin_manager_close_requested(move || {
         this.update_ui(|ui| ui.set_plugin_manager_visible(false))
     });
@@ -2598,9 +2617,86 @@ impl Inner {
                 item("Manage Providers…", "", "manage-providers", true),
             ],
             _ => vec![
+                item("Check for Updates…", "", "check-updates", true),
                 item("About RustCraft", "", "about", true),
             ],
         }
+    }
+
+    /// Ask GitHub for the latest release and offer the matching installer.
+    fn check_updates(&self) {
+        self.set_status("Checking for updates…");
+        let ui_weak = self.ui.clone();
+        self.runtime.spawn(async move {
+            let outcome = crate::updates::fetch_latest(&reqwest::Client::new()).await;
+            let current = crate::updates::current_version().to_string();
+            let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                ui.set_update_current_version(current.clone().into());
+                match outcome {
+                    Ok(release) => {
+                        let newer = crate::updates::is_newer(&current, &release.version);
+                        let asset =
+                            crate::updates::pick_asset(&release, std::env::consts::OS).cloned();
+                        ui.set_update_version(release.version.into());
+                        ui.set_update_notes(release.notes.into());
+                        ui.set_update_url(release.url.into());
+                        ui.set_update_available(newer);
+                        ui.set_update_can_install(newer && asset.is_some());
+                        ui.set_update_asset_url(
+                            asset.as_ref().map(|a| a.url.clone()).unwrap_or_default().into(),
+                        );
+                        ui.set_update_asset_name(
+                            asset.as_ref().map(|a| a.name.clone()).unwrap_or_default().into(),
+                        );
+                        ui.set_update_installing(false);
+                        ui.set_update_visible(true);
+                    }
+                    Err(err) => {
+                        ui.set_status_message(format!("Update check failed: {err}").into())
+                    }
+                }
+            });
+        });
+    }
+
+    /// Download the matched installer and hand it to the operating system.
+    fn install_update(&self) {
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
+        let name = ui.get_update_asset_name().to_string();
+        let url = ui.get_update_asset_url().to_string();
+        if name.is_empty() || url.is_empty() {
+            self.set_status("No installer matches this platform; use Releases");
+            return;
+        }
+        ui.set_update_installing(true);
+        let ui_weak = self.ui.clone();
+        self.runtime.spawn(async move {
+            let asset = crate::updates::ReleaseAsset { name, url };
+            let directory = std::env::temp_dir().join("rustcraft-update");
+            let outcome =
+                match crate::updates::download_asset(&reqwest::Client::new(), &asset, &directory)
+                    .await
+                {
+                    Ok(path) => crate::updates::launch_installer(&path),
+                    Err(err) => Err(err),
+                };
+            let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                ui.set_update_installing(false);
+                match outcome {
+                    Ok(()) => {
+                        ui.set_update_visible(false);
+                        ui.set_status_message(
+                            "Installer started; finish it to update RustCraft".into(),
+                        );
+                    }
+                    Err(err) => {
+                        ui.set_status_message(format!("Update failed: {err}").into())
+                    }
+                }
+            });
+        });
     }
 
     fn dispatch_menu_action(&self, action: &str) {
@@ -2686,6 +2782,7 @@ impl Inner {
                 self.restart_terminal();
             }
             "about" => self.update_ui(|ui| ui.set_about_visible(true)),
+            "check-updates" => self.check_updates(),
             other => self.set_status(&format!("'{other}' is not available yet")),
         }
     }

@@ -16,6 +16,7 @@ import { NewProjectDialog } from "widgets/new_project_dialog.slint";
 import { HomeView } from "widgets/home.slint";
 import { GithubImportDialog } from "widgets/github_import_dialog.slint";
 import { AboutDialog } from "widgets/about_dialog.slint";
+import { UpdateDialog } from "widgets/update_dialog.slint";
 import { PluginManagerDialog } from "widgets/plugin_manager.slint";
 import { ToolchainDialog } from "widgets/toolchain_dialog.slint";
 
@@ -126,6 +127,18 @@ export component App inherits Window {
     // ---- About dialog ----
     in-out property <bool> about-visible: false;
     in-out property <string> about-version: "1.0.0";
+
+    // ---- Update check ----
+    in-out property <bool> update-visible: false;
+    in-out property <string> update-current-version: "";
+    in-out property <string> update-version: "";
+    in-out property <string> update-notes: "";
+    in-out property <string> update-url: "";
+    in-out property <string> update-asset-url: "";
+    in-out property <string> update-asset-name: "";
+    in-out property <bool> update-available: false;
+    in-out property <bool> update-can-install: false;
+    in-out property <bool> update-installing: false;
 
     // ---- Plugin manager ----
     in-out property <bool> plugin-manager-visible: false;
@@ -241,6 +254,10 @@ export component App inherits Window {
     callback github-cancel-requested();
     callback github-cloned(string);
     callback about-close-requested();
+    callback update-releases-requested();
+    callback update-recheck-requested();
+    callback update-install-requested();
+    callback update-close-requested();
     callback plugin-manager-close-requested();
     callback plugin-reload-requested();
     callback plugin-install-requested();
@@ -711,5 +728,23 @@ export component App inherits Window {
         build-target-requested(target) => { root.toolchain-build-target-requested(target); }
         build-target-clear-requested => { root.toolchain-build-target-clear-requested(); }
         }
+    }
+
+    // Update check result.
+    if root.update-visible : UpdateDialog {
+        width: root.width;
+        height: root.height;
+
+        current-version: root.update-current-version;
+        version: root.update-version;
+        notes: root.update-notes;
+        available: root.update-available;
+        can-install: root.update-can-install;
+        installing: root.update-installing;
+
+        releases-requested => { root.update-releases-requested(); }
+        recheck-requested => { root.update-recheck-requested(); }
+        install-requested => { root.update-install-requested(); }
+        close-requested => { root.update-close-requested(); }
     }
 }

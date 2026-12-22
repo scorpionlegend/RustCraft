@@ -26,6 +26,7 @@ rustcraft-terminal.workspace = true
 rustcraft-tools.workspace = true
 anyhow.workspace = true
 arboard = "3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "webpki-roots"] }
 rfd = "0.18"
 serde_json.workspace = true
 slint = "1.19"

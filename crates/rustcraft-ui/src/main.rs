@@ -8,6 +8,7 @@ mod chat;
 mod controller;
 mod documents;
 mod tree_view;
+mod updates;
 
 fn main() -> anyhow::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
