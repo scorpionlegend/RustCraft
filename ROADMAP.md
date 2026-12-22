@@ -73,7 +73,7 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 
 ## Later (not part of the initial release)
 
-- [ ] Third-party extension system. The architecture keeps components loosely coupled and permission oriented so an extension API, loader and marketplace can be added without restructuring. Extensions are explicitly **out of scope** for the initial release.
+- [x] Third-party plugin system. The IDE includes a permission-gated plugin host, `.rcpx` package validation, a plugin manager, and a link to the official RustCraft Marketplace for reviewed community packages.
 
 ## Principles
 

@@ -86,16 +86,18 @@ engine: changing models never changes tools.
   variables (an OS keychain integration is planned).
 - All agent activity is published as events for the Agent Activity panel.
 
-## Extension readiness (future, not in the initial release)
+## Plugin system
 
-No extension loader, API or marketplace is implemented. Boundaries are kept clean so one could be
-added later:
+The plugin manager links to the official RustCraft Marketplace at
+`https://rustcraft-marketplace.fly.dev/browse`, where users can download reviewed `.rcpx`
+packages. RustCraft validates each package manifest before copying it into the local plugin
+directory; marketplace browsing and account management remain in the web application:
 
 - services are separated by crate and communicate through core types,
 - tools are registered dynamically in a registry instead of being hardcoded,
 - project templates, editor functionality, AI integrations and development tools live in
   separate modules,
-- the capability/permission model naturally extends to extension permissions.
+- the capability/permission model gates plugin permissions.
 
 ## Conventions
 

@@ -1,0 +1,157 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { PluginItem } from "../types.slint";
+import { IconButton, ToolButton } from "controls.slint";
+
+// Plugin manager: installed .rcpx packages with enable/disable and removal.
+export component PluginManagerDialog inherits Rectangle {
+    in property <[PluginItem]> plugins;
+    in property <bool> busy: false;
+    in property <string> status: "";
+
+    callback close-requested();
+    callback reload-requested();
+    callback install-requested();
+    callback marketplace-requested();
+    callback toggle-requested(string, bool);
+    callback remove-requested(string);
+
+    background: #0b0c10cc;
+
+    TouchArea {
+        clicked => { }
+    }
+
+    card := Rectangle {
+        width: min(root.width - 80px, 780px);
+        height: min(root.height - 80px, 620px);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        background: Theme.panel;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                Text {
+                    text: "Plugins";
+                    color: Theme.text;
+                    font-size: 17px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Rectangle { }
+                IconButton {
+                    glyph: "✕";
+                    clicked => { root.close-requested(); }
+                }
+            }
+
+            Text {
+                text: "Native .rcpx packages from the RustCraft plugin directory. A plugin only runs with the capabilities its permission rules allow.";
+                color: Theme.text-faint;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                ToolButton {
+                    label: "Install .rcpx…";
+                    accent: true;
+                    enabled: !root.busy;
+                    clicked => { root.install-requested(); }
+                }
+                ToolButton {
+                    label: "Marketplace";
+                    enabled: !root.busy;
+                    clicked => { root.marketplace-requested(); }
+                }
+                ToolButton {
+                    label: "Reload";
+                    enabled: !root.busy;
+                    clicked => { root.reload-requested(); }
+                }
+                Rectangle { }
+                Text {
+                    text: root.status;
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: 4px;
+
+                if root.plugins.length == 0 : Text {
+                    text: "No plugins installed.";
+                    color: Theme.text-faint;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                ListView {
+                    for plugin in root.plugins : Rectangle {
+                        height: row-layout.preferred-height + 10px;
+
+                        row-layout := HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 1px;
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: plugin.name + " " + plugin.version;
+                                        color: plugin.enabled ? Theme.text : Theme.text-muted;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: plugin.id;
+                                        color: Theme.text-faint;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Text {
+                                    text: plugin.status == "" ? plugin.path : plugin.status;
+                                    color: plugin.status == "" ? Theme.text-faint : Theme.error;
+                                    font-size: 10px;
+                                    font-family: Theme.mono-font;
+                                    overflow: elide;
+                                }
+                            }
+
+                            ToolButton {
+                                label: plugin.enabled ? "Disable" : "Enable";
+                                enabled: !root.busy && plugin.status == "";
+                                clicked => { root.toggle-requested(plugin.id, !plugin.enabled); }
+                            }
+                            ToolButton {
+                                label: "Remove";
+                                enabled: !root.busy;
+                                clicked => { root.remove-requested(plugin.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

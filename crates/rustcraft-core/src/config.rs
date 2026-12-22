@@ -22,6 +22,16 @@ pub struct RustCraftConfig {
     pub ui: UiConfig,
     #[serde(default)]
     pub agent: AgentConfig,
+    #[serde(default)]
+    pub plugins: PluginsConfig,
+}
+
+/// Plugin preferences.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PluginsConfig {
+    /// Plugin ids the user disabled (everything installed runs otherwise).
+    #[serde(default)]
+    pub disabled: Vec<String>,
 }
 
 /// UI preferences.

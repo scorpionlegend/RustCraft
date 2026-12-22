@@ -131,7 +131,7 @@ fn safe_relative_path(raw: &str) -> Result<PathBuf, PackageError> {
 }
 
 /// Folder name for an extracted plugin (`com.example.github-sync`).
-fn sanitize_dir_name(id: &str) -> String {
+pub fn package_dir_name(id: &str) -> String {
     let cleaned: String = id
         .chars()
         .map(|c| {
@@ -225,7 +225,7 @@ pub fn extract_package(
     destination: &Path,
 ) -> Result<PathBuf, PackageError> {
     let manifest = read_manifest(archive_path)?;
-    let target_root = destination.join(sanitize_dir_name(&manifest.id));
+    let target_root = destination.join(package_dir_name(&manifest.id));
     if target_root.exists() {
         return Err(PackageError::InvalidManifest(format!(
             "destination already exists: {}",

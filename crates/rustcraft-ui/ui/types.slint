@@ -50,6 +50,16 @@ export struct RecentEntry {
     path: string,
 }
 
+export struct PluginItem {
+    id: string,
+    name: string,
+    version: string,
+    path: string,
+    enabled: bool,
+    // Empty when healthy, otherwise why the package could not be used.
+    status: string,
+}
+
 export struct MenuItemData {
     label: string,
     shortcut: string,

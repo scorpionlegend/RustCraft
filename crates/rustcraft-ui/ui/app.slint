@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 export { Theme } from "theme.slint";
-import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, DiffLine, RecentEntry, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, CaretPos, CompletionItemData, ToolchainItem, TerminalKey, TerminalRunData, EditorCommand } from "types.slint";
+import { ExplorerEntry, EditorTab, DiagnosticItem, ChatMessage, DiffLine, RecentEntry, PluginItem, MenuItemData, CategoryInfo, GitFileItem, GitCommitItem, GitBranchItem, CodeSpan, SelectionRect, UnderlineRect, CaretPos, CompletionItemData, ToolchainItem, TerminalKey, TerminalRunData, EditorCommand } from "types.slint";
 import { MenuBar } from "widgets/menu_bar.slint";
 import { DropdownMenu } from "widgets/dropdown_menu.slint";
 import { IdeToolbar } from "widgets/toolbar.slint";
@@ -16,6 +16,7 @@ import { NewProjectDialog } from "widgets/new_project_dialog.slint";
 import { HomeView } from "widgets/home.slint";
 import { GithubImportDialog } from "widgets/github_import_dialog.slint";
 import { AboutDialog } from "widgets/about_dialog.slint";
+import { PluginManagerDialog } from "widgets/plugin_manager.slint";
 import { ToolchainDialog } from "widgets/toolchain_dialog.slint";
 
 export component App inherits Window {
@@ -124,6 +125,12 @@ export component App inherits Window {
     in-out property <bool> about-visible: false;
     in-out property <string> about-version: "0.1.0";
 
+    // ---- Plugin manager ----
+    in-out property <bool> plugin-manager-visible: false;
+    in-out property <[PluginItem]> plugin-items;
+    in-out property <bool> plugin-busy: false;
+    in-out property <string> plugin-status: "";
+
     // ---- New Project wizard ----
     in-out property <bool> wizard-visible: false;    in-out property <string> wizard-name: "";
     in-out property <string> wizard-parent: "";
@@ -231,6 +238,12 @@ export component App inherits Window {
     callback github-cancel-requested();
     callback github-cloned(string);
     callback about-close-requested();
+    callback plugin-manager-close-requested();
+    callback plugin-reload-requested();
+    callback plugin-install-requested();
+    callback plugin-marketplace-requested();
+    callback plugin-toggle-requested(string, bool);
+    callback plugin-remove-requested(string);
 
     callback wizard-create-requested(string, string, int, int);    callback wizard-cancel-requested();
     callback wizard-browse-requested(string);
@@ -555,6 +568,23 @@ export component App inherits Window {
 
         version: root.about-version;
         close-requested => { root.about-close-requested(); }
+    }
+
+    // Plugin manager.
+    if root.plugin-manager-visible : PluginManagerDialog {
+        width: root.width;
+        height: root.height;
+
+        plugins: root.plugin-items;
+        busy: root.plugin-busy;
+        status: root.plugin-status;
+
+        close-requested => { root.plugin-manager-close-requested(); }
+        reload-requested => { root.plugin-reload-requested(); }
+        install-requested => { root.plugin-install-requested(); }
+        marketplace-requested => { root.plugin-marketplace-requested(); }
+        toggle-requested(id, enable) => { root.plugin-toggle-requested(id, enable); }
+        remove-requested(id) => { root.plugin-remove-requested(id); }
     }
 
     // Toolchain manager, above everything else.

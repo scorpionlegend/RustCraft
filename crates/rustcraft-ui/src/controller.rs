@@ -49,8 +49,8 @@ use rustcraft_tools::register_default_tools;
 use crate::{
     App, CaretPos, CategoryInfo, ChatMessage, CodeSpan, CompletionItemData, DiagnosticItem,
     DiffLine as UiDiffLine, EditorCommand, EditorTab, ExplorerEntry, GitBranchItem, GitCommitItem,
-    GitFileItem, MenuItemData, RecentEntry, SelectionRect, TerminalKey, TerminalRunData, Theme,
-    ToolchainItem, UnderlineRect,
+    GitFileItem, MenuItemData, PluginItem, RecentEntry, SelectionRect, TerminalKey, TerminalRunData,
+    Theme, ToolchainItem, UnderlineRect,
     chat::{Backend, ChatEntry, ChatEvent, ChatState, PendingPermission, ROLE_USER},
     documents::{Document, DocumentSet, display_path},
     tree_view::{TreeViewState, visible_entries},
@@ -120,6 +120,7 @@ impl AppController {
             mcp_endpoint: RefCell::new(None),
             breakpoints: RefCell::new(BTreeSet::new()),
             plugins: RefCell::new(PluginHost::new()),
+            native_plugins: RefCell::new(None),
             debug_client: RefCell::new(None),
             debug_task: RefCell::new(None),
             debug_thread: Arc::new(std::sync::atomic::AtomicI64::new(1)),
@@ -178,6 +179,8 @@ struct Inner {
     breakpoints: RefCell<BTreeSet<(PathBuf, i32)>>,
     /// Registered plugins and their contributed tools.
     plugins: RefCell<PluginHost>,
+    /// Native RCPL plugin host (libraries, lifecycle).
+    native_plugins: RefCell<Option<rustcraft_plugin::NativePluginHost>>,
     /// Running debug adapter, if any.
     debug_client: RefCell<Option<Arc<DebugClient>>>,
     /// Task streaming adapter events into the Debug tab.
@@ -440,6 +443,33 @@ fn wire(inner: &Rc<Inner>, mut chat_receiver: mpsc::UnboundedReceiver<ChatEvent>
 
     let this = inner.clone();
     ui.on_about_close_requested(move || this.update_ui(|ui| ui.set_about_visible(false)));
+
+    let this = inner.clone();
+    ui.on_plugin_manager_close_requested(move || {
+        this.update_ui(|ui| ui.set_plugin_manager_visible(false))
+    });
+
+    let this = inner.clone();
+    ui.on_plugin_reload_requested(move || {
+        this.sync_plugins_ui();
+        this.reload_native_plugins();
+    });
+
+    let this = inner.clone();
+    ui.on_plugin_install_requested(move || this.install_plugin());
+
+    let this = inner.clone();
+    ui.on_plugin_marketplace_requested(move || {
+        if let Err(err) = webbrowser::open("https://rustcraft-marketplace.fly.dev/browse") {
+            this.set_status(&format!("Cannot open the RustCraft Marketplace: {err}"));
+        }
+    });
+
+    let this = inner.clone();
+    ui.on_plugin_toggle_requested(move |id, enable| this.toggle_plugin(id.as_str(), enable));
+
+    let this = inner.clone();
+    ui.on_plugin_remove_requested(move |id| this.remove_plugin(id.as_str()));
 
     let this = inner.clone();
     ui.on_wizard_create_requested(move |name, parent, category, engine_arch| {
@@ -777,6 +807,7 @@ impl Inner {
         self.setup_native_agent();
         self.connect_opencode();
         self.refresh_launch_configurations();
+        self.reload_native_plugins();
     }
 
     fn detect_toolchain(&self, root: PathBuf) {
@@ -2555,6 +2586,7 @@ impl Inner {
                 item("Restart Terminal", "", "restart-terminal", true),
                 item("Git", "", "git", has_project),
                 item("Toolchains…", "", "toolchains", true),
+                item("Plugins…", "", "plugins", true),
                 item("Generate Documentation", "", "generate-docs", has_project),
                 item("Open Documentation", "", "open-docs", has_project),
                 item("Settings…", "", "settings", false),
@@ -2634,6 +2666,7 @@ impl Inner {
                 self.refresh_git();
             }
             "toolchains" => self.open_toolchains(),
+            "plugins" => self.open_plugin_manager(),
             "terminal" => {
                 self.update_ui(|ui| {
                     ui.set_bottom_visible(true);
@@ -2682,6 +2715,186 @@ impl Inner {
             registry.register(tool);
         }
         registry
+    }
+
+    // ---- Plugin manager --------------------------------------------------
+
+    /// Directory holding installed `.rcpx` packages.
+    fn plugins_dir(&self) -> PathBuf {
+        RustCraftConfig::config_dir()
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
+            .join("plugins")
+    }
+
+    fn open_plugin_manager(&self) {
+        self.sync_plugins_ui();
+        self.update_ui(|ui| ui.set_plugin_manager_visible(true));
+    }
+
+    /// Re-scan the plugin directory and push it into the manager dialog.
+    fn sync_plugins_ui(&self) {
+        let directory = self.plugins_dir();
+        let discovery = rustcraft_plugin::discover(&directory);
+        let disabled = self.config.borrow().plugins.disabled.clone();
+        let mut items: Vec<PluginItem> = discovery
+            .packages
+            .iter()
+            .map(|package| PluginItem {
+                id: package.manifest.id.clone().into(),
+                name: package.manifest.name.clone().into(),
+                version: package.manifest.plugin_version.clone().into(),
+                path: package.path.display().to_string().into(),
+                enabled: !disabled.contains(&package.manifest.id),
+                status: "".into(),
+            })
+            .collect();
+        for (path, reason) in &discovery.failures {
+            items.push(PluginItem {
+                id: "".into(),
+                name: path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+                    .into(),
+                version: "".into(),
+                path: path.display().to_string().into(),
+                enabled: false,
+                status: reason.clone().into(),
+            });
+        }
+        let count = discovery.packages.len();
+        self.update_ui(move |ui| {
+            ui.set_plugin_items(ModelRc::new(VecModel::from(items)));
+            ui.set_plugin_status(
+                format!("{count} plugin(s) installed; changes apply on reload").into(),
+            );
+        });
+    }
+
+    /// Copy a picked `.rcpx` file into the plugin directory.
+    fn install_plugin(&self) {
+        let Some(file) = rfd::FileDialog::new()
+            .set_title("Install a RustCraft plugin")
+            .add_filter("RustCraft plugin", &["rcpx"])
+            .pick_file()
+        else {
+            return;
+        };
+        // Validate before copying so broken packages never land in the directory.
+        if let Err(err) = rustcraft_plugin::package::read_manifest(&file) {
+            self.set_status(&format!("Not a valid plugin package: {err}"));
+            return;
+        }
+        let directory = self.plugins_dir();
+        if let Err(err) = std::fs::create_dir_all(&directory) {
+            self.set_status(&format!("Cannot create {}: {err}", directory.display()));
+            return;
+        }
+        let destination = directory.join(file.file_name().unwrap_or_default());
+        match std::fs::copy(&file, &destination) {
+            Ok(_) => self.set_status(&format!("Installed {}", destination.display())),
+            Err(err) => self.set_status(&format!("Cannot install the plugin: {err}")),
+        }
+        self.sync_plugins_ui();
+        self.reload_native_plugins();
+    }
+
+    /// Enable or disable a plugin and persist the choice.
+    fn toggle_plugin(&self, id: &str, enable: bool) {
+        {
+            let mut config = self.config.borrow_mut();
+            config.plugins.disabled.retain(|candidate| candidate != id);
+            if !enable {
+                config.plugins.disabled.push(id.to_string());
+            }
+            if let Some(path) = &self.config_path {
+                let _ = config.save(path);
+            }
+        }
+        self.sync_plugins_ui();
+        self.reload_native_plugins();
+    }
+
+    /// Delete an installed plugin package (and its extracted files).
+    fn remove_plugin(&self, id: &str) {
+        let directory = self.plugins_dir();
+        let discovery = rustcraft_plugin::discover(&directory);
+        let Some(package) = discovery
+            .packages
+            .into_iter()
+            .find(|package| package.manifest.id == id)
+        else {
+            return;
+        };
+        let answer = rfd::MessageDialog::new()
+            .set_title("Remove plugin")
+            .set_description(format!(
+                "Remove {} and its extracted files?",
+                package.manifest.name
+            ))
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show();
+        if !matches!(answer, rfd::MessageDialogResult::Yes) {
+            return;
+        }
+        match std::fs::remove_file(&package.path) {
+            Ok(()) => {
+                let _ = std::fs::remove_dir_all(
+                    directory
+                        .join("installed")
+                        .join(rustcraft_plugin::package::package_dir_name(id)),
+                );
+                self.set_status(&format!("Removed {}", package.manifest.name));
+            }
+            Err(err) => self.set_status(&format!("Cannot remove the plugin: {err}")),
+        }
+        self.sync_plugins_ui();
+        self.reload_native_plugins();
+    }
+
+    /// Load the enabled native plugins into the RCPL host, replacing the
+    /// previous host after shutting it down.
+    fn reload_native_plugins(&self) {
+        if let Some(mut host) = self.native_plugins.borrow_mut().take() {
+            host.shutdown();
+        }
+        let Some(events) = self.agent_events.borrow().clone() else {
+            return;
+        };
+        let Some(permissions) = self.permissions.borrow().clone() else {
+            return;
+        };
+        let directory = self.plugins_dir();
+        let install_root = directory.join("installed");
+        let discovery = rustcraft_plugin::discover(&directory);
+        let disabled = self.config.borrow().plugins.disabled.clone();
+        let mut host = rustcraft_plugin::NativePluginHost::new(events);
+        let mut loaded = 0usize;
+        for package in discovery.packages {
+            if disabled.contains(&package.manifest.id) {
+                continue;
+            }
+            // Re-extract: the previous host shut down its libraries above.
+            let _ = std::fs::remove_dir_all(
+                install_root.join(rustcraft_plugin::package::package_dir_name(
+                    &package.manifest.id,
+                )),
+            );
+            let outcome = host
+                .register_package(&package.path, &install_root)
+                .and_then(|id| host.activate_with_policy(&id, &permissions));
+            match outcome {
+                Ok(_) => loaded += 1,
+                Err(err) => self.set_status(&format!(
+                    "Plugin {}: {err}",
+                    package.manifest.name
+                )),
+            }
+        }
+        *self.native_plugins.borrow_mut() = Some(host);
+        if loaded > 0 {
+            self.set_status(&format!("{loaded} plugin(s) loaded"));
+        }
     }
 
     /// Toggle the dedicated AI workspace (assistant fills the window).
