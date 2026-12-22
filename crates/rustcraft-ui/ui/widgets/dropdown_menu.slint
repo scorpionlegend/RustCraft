@@ -4,6 +4,7 @@ import { MenuItemData } from "../types.slint";
 // Overlay dropdown rendered below the menu bar.
 export component DropdownMenu inherits Rectangle {
     in property <[MenuItemData]> items;
+    in property <int> selected-index: -1;
     callback activated(string);
 
     width: 260px;
@@ -17,7 +18,8 @@ export component DropdownMenu inherits Rectangle {
 
         for item[i] in items : Rectangle {
             height: item.label == "-" ? 9px : 27px;
-            background: item.label != "-" && touch.has-hover && item.enabled
+            background: item.label != "-" && item.enabled
+                && (i == root.selected-index || touch.has-hover)
                 ? Theme.hover
                 : transparent;
 

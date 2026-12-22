@@ -103,6 +103,7 @@ export component App inherits Window {
     in-out property <bool> ai-workspace: false;
     in-out property <int> chat-tab: 0;
     in-out property <int> open-menu: -1;
+    in-out property <int> menu-selected: -1;
     in-out property <[MenuItemData]> menu-items;
     in-out property <[string]> menu-titles: ["File", "Edit", "View", "Run", "Tools", "AI", "Help"];
 
@@ -277,7 +278,48 @@ export component App inherits Window {
     FocusScope {
         // Global shortcuts not owned by the editor or terminal.
         key-pressed(event) => {
-            if (event.modifiers.control && event.modifiers.alt && event.text == "n") {
+            if (root.open-menu >= 0 && event.text == Key.Escape) {
+                root.open-menu = -1;
+                root.menu-selected = -1;
+                accept
+            } else if (root.open-menu >= 0 && event.text == Key.DownArrow
+                && root.menu-items.length > 0) {
+                root.menu-selected = root.menu-selected < 0
+                    ? 0
+                    : Math.mod(root.menu-selected + 1, root.menu-items.length);
+                accept
+            } else if (root.open-menu >= 0 && event.text == Key.UpArrow
+                && root.menu-items.length > 0) {
+                root.menu-selected = root.menu-selected <= 0
+                    ? root.menu-items.length - 1
+                    : root.menu-selected - 1;
+                accept
+            } else if (root.open-menu >= 0 && event.text == Key.Return
+                && root.menu-selected >= 0
+                && root.menu-selected < root.menu-items.length
+                && root.menu-items[root.menu-selected].enabled) {
+                root.open-menu = -1;
+                root.menu-action(root.menu-items[root.menu-selected].action);
+                root.menu-selected = -1;
+                accept
+            } else if (root.open-menu >= 0 && event.text == Key.RightArrow) {
+                root.menu-selected = -1;
+                root.menu-toggled(Math.mod(root.open-menu + 1, root.menu-titles.length));
+                accept
+            } else if (root.open-menu >= 0 && event.text == Key.LeftArrow) {
+                root.menu-selected = -1;
+                root.menu-toggled(
+                    Math.mod(
+                        root.open-menu + root.menu-titles.length - 1,
+                        root.menu-titles.length
+                    )
+                );
+                accept
+            } else if (event.text == Key.F10) {
+                root.menu-selected = -1;
+                root.menu-toggled(0);
+                accept
+            } else if (event.modifiers.control && event.modifiers.alt && event.text == "n") {
                 root.menu-shortcut("new-chat");
                 accept
             } else if (event.modifiers.control && event.modifiers.alt && event.text == "w") {
@@ -321,7 +363,10 @@ export component App inherits Window {
         MenuBar {
             titles: root.menu-titles;
             open-index: root.open-menu;
-            toggled(index) => { root.menu-toggled(index); }
+            toggled(index) => {
+                root.menu-selected = -1;
+                root.menu-toggled(index);
+            }
         }
 
         if !root.home-visible : IdeToolbar {
@@ -562,8 +607,10 @@ export component App inherits Window {
         x: 8px + root.open-menu * 56px;
         y: 30px;
         items: root.menu-items;
+        selected-index: root.menu-selected;
         activated(action) => {
             root.open-menu = -1;
+            root.menu-selected = -1;
             root.menu-action(action);
         }
     }
