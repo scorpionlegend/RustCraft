@@ -23,6 +23,10 @@ export component IdeToolbar inherits Rectangle {
         padding-right: 10px;
         spacing: 4px;
 
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+
         ToolButton {
             label: "Build";
             glyph: "⚒";
@@ -65,10 +69,6 @@ export component IdeToolbar inherits Rectangle {
             compact: true;
             enabled: root.cargo-running;
             clicked => { root.stop-clicked(); }
-        }
-
-        Rectangle {
-            horizontal-stretch: 1;
         }
 
         Rectangle {
