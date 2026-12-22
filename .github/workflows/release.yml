@@ -35,7 +35,9 @@ jobs:
       - name: Read the workspace version
         id: version
         shell: bash
-        run: echo "version=$(grep -m1 '^version = ' Cargo.toml | cut -d'\"' -f2)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "rustcraft-ui") | .version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install Linux GUI dependencies
         if: runner.os == 'Linux'
@@ -58,9 +60,10 @@ jobs:
           Copy-Item README.md staging/
           Compress-Archive -Path staging/* -DestinationPath "rustcraft-windows-x86_64.zip" -Force
 
-          # Chocolatey installs the tools outside the current PATH, so locate them.
-          $makensis = (Get-ChildItem 'C:\Program Files*' -Recurse -Filter makensis.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
-          $candle = (Get-ChildItem 'C:\Program Files*' -Recurse -Filter candle.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          # Chocolatey installs the tools outside the current PATH, so locate them
+          # in their known install roots instead of scanning all of Program Files.
+          $makensis = (Get-ChildItem 'C:\Program Files*\NSIS\makensis.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          $candle = (Get-ChildItem 'C:\Program Files*\WiX Toolset*\bin\candle.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
           $light = Join-Path (Split-Path $candle) 'light.exe'
           if (-not $makensis -or -not $candle) { throw 'NSIS or WiX was not installed' }
 
@@ -99,8 +102,11 @@ jobs:
           ln -s /Applications dmg-root/Applications
           hdiutil create -volname "RustCraft" -srcfolder dmg-root -ov -format UDZO "RustCraft_${V}_aarch64.dmg"
 
-          pkgbuild --component "$APP" --install-location /Applications \
-            --identifier com.scorpionlegend.rustcraft --version "$V" RustCraft-component.pkg
+          rm -rf pkg-root
+          mkdir -p pkg-root/Applications
+          cp -R "$APP" pkg-root/Applications/
+          pkgbuild --root pkg-root --identifier com.scorpionlegend.rustcraft \
+            --version "$V" --install-location / RustCraft-component.pkg
           productbuild --package RustCraft-component.pkg "RustCraft_${V}_aarch64.pkg"
 
       # ---- Linux: .deb, .rpm, AppImage and a portable tarball ----
