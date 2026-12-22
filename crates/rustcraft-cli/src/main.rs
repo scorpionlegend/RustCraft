@@ -164,7 +164,7 @@ enum CategoryArg {
     Embedded,
     Game,
     Workspace,
-    Extension,
+    Plugin,
 }
 
 impl CategoryArg {
@@ -179,7 +179,7 @@ impl CategoryArg {
             CategoryArg::Embedded => ProjectCategory::Embedded,
             CategoryArg::Game => ProjectCategory::Game,
             CategoryArg::Workspace => ProjectCategory::Workspace,
-            CategoryArg::Extension => ProjectCategory::Extension,
+            CategoryArg::Plugin => ProjectCategory::Plugin,
         }
     }
 }

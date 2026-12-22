@@ -32,7 +32,7 @@ crates/
   rustcraft-ui        Slint desktop UI (binary: rustcraft)
   rustcraft-cli       headless CLI for humans and external agents
 docs/
-  ARCHITECTURE.md     component boundaries, security model, extension readiness
+  ARCHITECTURE.md     component boundaries, security model, Plugin readiness
 ```
 
 ## Requirements

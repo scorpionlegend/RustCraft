@@ -7,7 +7,7 @@ permissions, service contracts, package metadata, or IDE tools.
 ## Responsibilities
 
 - `rustcraft-plugin::Plugin` and `PluginRegistrar` define the RustCraft-native
-  extension API for tools and IDE event subscriptions.
+  Plugin API for tools and IDE event subscriptions.
 - `PluginManifest` in `rustcraft-plugin::package` defines RustCraft `.rcpx`
   package identity, version, display metadata, requested capabilities, and the
   relative native library path. It remains separate from the RCPL ABI

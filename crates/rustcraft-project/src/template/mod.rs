@@ -7,7 +7,7 @@
 
 mod apps;
 mod engine;
-mod extension;
+mod plugin;
 mod systems;
 mod workspace;
 
@@ -25,7 +25,7 @@ pub enum ProjectCategory {
     Embedded,
     Game,
     Workspace,
-    Extension,
+    Plugin,
 }
 
 impl ProjectCategory {
@@ -40,7 +40,7 @@ impl ProjectCategory {
         ProjectCategory::Embedded,
         ProjectCategory::Game,
         ProjectCategory::Workspace,
-        ProjectCategory::Extension,
+        ProjectCategory::Plugin,
     ];
 
     pub fn label(self) -> &'static str {
@@ -54,7 +54,7 @@ impl ProjectCategory {
             ProjectCategory::Embedded => "Embedded Application",
             ProjectCategory::Game => "Game",
             ProjectCategory::Workspace => "Cargo Workspace",
-            ProjectCategory::Extension => "RustCraft Extension",
+            ProjectCategory::Plugin => "RustCraft Plugin",
         }
     }
 
@@ -71,8 +71,8 @@ impl ProjectCategory {
             ProjectCategory::Embedded => "no_std firmware for Cortex-M microcontrollers.",
             ProjectCategory::Game => "Real-time game loop using macroquad.",
             ProjectCategory::Workspace => "Multi-crate Cargo workspace.",
-            ProjectCategory::Extension => {
-                "Scaffold for a future RustCraft extension (extension API not yet available)."
+            ProjectCategory::Plugin => {
+                "Scaffold for a future RustCraft Plugin (Plugin API not yet available)."
             }
         }
     }
@@ -186,7 +186,7 @@ pub fn create_project(request: &CreateProjectRequest) -> Result<PathBuf, Templat
         ProjectCategory::OsKernel => systems::kernel(&root, name)?,
         ProjectCategory::Embedded => systems::embedded(&root, name)?,
         ProjectCategory::Workspace => workspace::create(&root, name)?,
-        ProjectCategory::Extension => extension::create(&root, name)?,
+        ProjectCategory::Plugin => plugin::create(&root, name)?,
     }
 
     write_file(&root, ".gitignore", "/target\n**/*.rs.bk\n")?;
@@ -343,20 +343,20 @@ mod tests {
     }
 
     #[test]
-    fn creates_extension_scaffold() {
+    fn creates_plugin_scaffold() {
         let dir = tempfile::tempdir().unwrap();
         let request =
-            CreateProjectRequest::new(dir.path(), "my-extension", ProjectCategory::Extension);
+            CreateProjectRequest::new(dir.path(), "my-plugin", ProjectCategory::Plugin);
         let root = create_project(&request).unwrap();
         let source = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
-        assert!(source.contains("my-extension"));
-        assert!(source.contains("extension API is not available yet"));
+        assert!(source.contains("my-plugin"));
+        assert!(source.contains("RustCraft plugin"));
     }
 
     #[test]
     fn only_engine_supports_architecture_selection() {
         assert!(ProjectCategory::Engine.supports_engine_arch());
-        assert!(!ProjectCategory::Extension.supports_engine_arch());
+        assert!(!ProjectCategory::Plugin.supports_engine_arch());
         assert_eq!(ProjectCategory::ALL.len(), 10);
     }
 

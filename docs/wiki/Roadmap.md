@@ -19,7 +19,7 @@ Legend: ✅ done · 🟨 in progress · ☐ planned
 
 | Status | Area | Details |
 | --- | --- | --- |
-| ✅ | Project wizard | New Project dialog with all categories (incl. the extension scaffold), engine architecture selection and live initial-file preview |
+| ✅ | Project wizard | New Project dialog with all categories (incl. the plugin scaffold), engine architecture selection and live initial-file preview |
 | ✅ | Open / recent projects | remembered in `recent_projects.ron`, capped and de-duplicated |
 | ✅ | Project bundles | compressed `.rcraft` files (ZIP/deflate container with a RON manifest, safe extraction, export/import in both the IDE and the CLI) |
 | ✅ | `rustcraft-git` | init, status, diff, stage, commit, branches, checkout, pull, push, history |
@@ -94,7 +94,7 @@ Legend: ✅ done · 🟨 in progress · ☐ planned
 | ✅ | Capability sandboxing | plugin capability names map onto the IDE permission rules; unknown or unapproved capabilities fail activation (`activate_with_policy`) |
 | ☐ | Plugin manager UI | install, enable/disable, configure and remove plugins |
 | ☐ | Marketplace | browse and install plugins |
-| ☐ | Naming pass | rename the wizard's "extension" scaffold and remaining extension references to plugins |
+| ✅ | Naming pass | wizard scaffold and plugin-system terminology consistently use “plugin” |
 
 ## Principles
 

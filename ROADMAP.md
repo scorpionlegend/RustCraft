@@ -16,7 +16,7 @@ Legend: ✅ done · 🟡 in progress · ☐ planned
 
 ## Phase 2 - Project wizard UI and Git (complete)
 
-✅ New Project wizard dialog (all categories incl. the extension scaffold, engine architecture selection, live initial-file preview)  
+✅ New Project wizard dialog (all categories incl. the Plugin scaffold, engine architecture selection, live initial-file preview)  
 ✅ Open project / recent projects (remembered in `recent_projects.ron`, capped and de-duplicated)  
 ✅ Compressed RustCraft project bundles (`.rcraft`: ZIP/deflate container with a RON manifest, safe extraction, export/import in both the IDE and the CLI)  
 
