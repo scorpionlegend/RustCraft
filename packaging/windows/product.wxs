@@ -15,7 +15,10 @@
       <Directory Id="LocalAppDataFolder">
         <Directory Id="INSTALLFOLDER" Name="RustCraft">
           <Component Id="MainExecutable" Guid="{2F7E5A18-4C6B-4D93-A0E2-7B9C3D5F1A84}">
-            <File Id="RustCraftExe" Source="$(var.SourceRoot)\target\release\rustcraft.exe" KeyPath="yes" />
+            <File Id="RustCraftExe" Source="$(var.SourceRoot)\target\release\rustcraft.exe" />
+            <RegistryValue Root="HKCU" Key="Software\RustCraft" Name="executable"
+                           Type="string" Value="rustcraft.exe" KeyPath="yes" />
+            <RemoveFolder Id="RemoveInstallFolder" On="uninstall" Directory="INSTALLFOLDER" />
           </Component>
           <Component Id="ApplicationShortcuts" Guid="{5C8D2A61-9E4F-4B17-8D3A-6F2E9C5B7A10}">
             <RegistryValue Root="HKCU" Key="Software\RustCraft" Name="installed"
