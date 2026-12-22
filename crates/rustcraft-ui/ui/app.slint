@@ -510,8 +510,9 @@ export component App inherits Window {
 
     // Menu dropdown overlay (declared last so it renders above the content).
     if root.open-menu >= 0 : TouchArea {
+        y: 30px;
         width: root.width;
-        height: root.height;
+        height: root.height - 30px;
         clicked => { root.open-menu = -1; }
     }
 
