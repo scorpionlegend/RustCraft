@@ -162,6 +162,7 @@ jobs:
           if-no-files-found: warn
           path: |
             RustCraft_*
+            !RustCraft_*.wixpdb
             rustcraft_*
             rustcraft-*
 
