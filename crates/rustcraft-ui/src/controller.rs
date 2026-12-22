@@ -2503,8 +2503,8 @@ impl Inner {
             0 => {
                 let mut items = vec![
                     item("New Project…", "Ctrl+Shift+N", "new-project", true),
-                    item("Open Project…", "", "open-project", true),
-                    item("Open Project Archive…", "", "open-bundle", true),
+                    item("Open Project…", "Ctrl+Shift+O", "open-project", true),
+                    item("Open Project Archive…", "Ctrl+Alt+O", "open-bundle", true),
                 ];
                 let recents = self.recents.borrow();
                 for (index, recent) in recents.entries().iter().take(8).enumerate() {
@@ -2580,16 +2580,19 @@ impl Inner {
                 item("Stop", "", "stop", running),
             ],
             4 => vec![
-                item("Terminal", "", "terminal", true),
+                item("Terminal", "Ctrl+`", "terminal", true),
                 item("Restart Terminal", "", "restart-terminal", true),
                 item("Git", "", "git", has_project),
                 item("Toolchains…", "", "toolchains", true),
                 item("Plugins…", "", "plugins", true),
+                item("Refresh Project Files", "Ctrl+R", "refresh-project", has_project),
                 item("Generate Documentation", "", "generate-docs", has_project),
                 item("Open Documentation", "", "open-docs", has_project),
             ],
             5 => vec![
-                item("AI Workspace", "", "ai-workspace", true),
+                item("New Chat", "Ctrl+Alt+N", "new-chat", true),
+                item("AI Workspace", "Ctrl+Alt+W", "ai-workspace", true),
+                item("Manage Providers…", "", "manage-providers", true),
             ],
             _ => vec![
                 item("About RustCraft", "", "about", true),
@@ -2637,6 +2640,7 @@ impl Inner {
             "toggle-ai" => self.update_ui(|ui| ui.set_ai_visible(!ui.get_ai_visible())),
             "welcome" => self.show_home(),
             "reload-theme" => self.reload_theme(),
+            "refresh-project" => self.rescan_tree(),
             "build" => self.start_cargo(CargoSubcommand::Build),
             "check" => self.start_cargo(CargoSubcommand::Check),
             "test" => self.start_cargo(CargoSubcommand::Test),
@@ -2651,7 +2655,10 @@ impl Inner {
             "new-project" => self.open_wizard(),
             "new-chat" => self.new_chat(),
             "ai-workspace" => self.toggle_workspace(),
-            "manage-providers" => self.update_ui(|ui| ui.set_chat_tab(2)),
+            "manage-providers" => self.update_ui(|ui| {
+                ui.set_ai_visible(true);
+                ui.set_chat_tab(2);
+            }),
             "git" => {
                 self.update_ui(|ui| {
                     ui.set_bottom_visible(true);
