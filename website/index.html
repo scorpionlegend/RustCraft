@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RustCraft - the Rust IDE with an agent</title>
+  <meta name="description" content="RustCraft is a standalone Rust IDE built in Rust with Slint: editor, Cargo, debugger, terminal, plugins and a permission-gated AI agent.">
+  <link rel="icon" href="assets/app-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <nav class="nav wrap" aria-label="Main">
+      <a class="brand" href="#top">
+        <img src="assets/app-icon.svg" width="28" height="28" alt="">
+        <span>RustCraft</span>
+      </a>
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#agent">AI agent</a>
+        <a href="#plugins">Plugins</a>
+        <a href="#download">Download</a>
+        <a href="https://github.com/scorpionlegend/RustCraft">GitHub</a>
+      </div>
+      <a class="btn btn-small btn-primary nav-cta" href="#download">Download</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero wrap">
+      <a class="pill" href="https://github.com/scorpionlegend/RustCraft/releases">
+        <span class="pill-dot"></span>
+        RustCraft 1.0 · now with in-app updates
+        <span class="pill-arrow">→</span>
+      </a>
+      <h1>Craft Rust.<br><span class="accent">With an agent that asks first.</span></h1>
+      <p class="lede">
+        A native Rust IDE with rust-analyzer, Cargo, a debugger, a terminal, plugins
+        and a permission-gated AI coding agent - built in Rust, rendered with Slint.
+      </p>
+      <div class="actions center">
+        <a class="btn btn-primary btn-large" href="#download">Download RustCraft</a>
+        <a class="btn btn-large" href="https://rustcraft-marketplace.fly.dev/browse">Browse plugins</a>
+      </div>
+      <p class="fine">Free and open source · Windows · macOS · Linux</p>
+
+      <div class="ide" role="img" aria-label="RustCraft editor with file explorer and AI agent panel">
+        <div class="ide-titlebar">
+          <span class="dots"><i class="dot red"></i><i class="dot amber"></i><i class="dot green"></i></span>
+          <span class="ide-title">RustCraft</span>
+          <span class="ide-title-path">src / main.rs</span>
+        </div>
+        <div class="ide-tabs">
+          <span class="ide-tab active">main.rs <em>●</em></span>
+          <span class="ide-tab">lib.rs</span>
+          <span class="ide-tab">Cargo.toml</span>
+        </div>
+        <div class="ide-body">
+          <aside class="ide-sidebar">
+            <p class="side-title">Explorer <span>+ ⟳</span></p>
+            <ul class="tree">
+              <li class="dir">▾ src</li>
+              <li class="file active">🦀 main.rs</li>
+              <li class="file">🦀 lib.rs</li>
+              <li class="file">T Cargo.toml</li>
+              <li class="file">🔒 Cargo.lock</li>
+              <li class="dir">▸ docs</li>
+              <li class="dir">▸ packaging</li>
+            </ul>
+          </aside>
+
+          <div class="ide-editor">
+            <div class="ide-toolbar">
+              <span class="tool accent">⚒ Build</span>
+              <span class="tool">✓ Check</span>
+              <span class="tool">✦ Clippy</span>
+              <span class="tool">☑ Test</span>
+              <span class="tool">▶ Run</span>
+              <span class="spacer"></span>
+              <span class="tool">💾 Save</span>
+              <span class="tool">≡ Format</span>
+            </div>
+            <pre class="code"><code><span class="ln">1</span><span class="kw">use</span> std::io;
+
+<span class="ln">2</span>
+<span class="ln">3</span><span class="cm">/// Greet the user by name.</span>
+<span class="ln">4</span><span class="kw">fn</span> <span class="fn">main</span>() {
+<span class="ln">5</span>    <span class="kw">let mut</span> name = String::<span class="fn">new</span>();
+<span class="ln">6</span>    io::stdin().<span class="fn">read_line</span>(&amp;<span class="kw">mut</span> name)<span class="op">.</span><span class="fn">unwrap</span>();
+<span class="ln">7</span>    <span class="fn">println!</span>(<span class="str">"Hello, {}!"</span>, name.<span class="fn">trim</span>());
+<span class="ln">8</span>}</code></pre>
+          </div>
+
+          <aside class="ide-agent">
+            <div class="agent-head">
+              <span class="agent-title">AI agent</span>
+              <span class="agent-mode">Code</span>
+            </div>
+            <div class="bubble user">Refactor main to greet by name.</div>
+            <div class="bubble assistant">
+              I'll read <code>main.rs</code>, then propose the change.
+            </div>
+            <div class="permission">
+              <p class="permission-title">Allow edit?</p>
+              <p class="permission-body"><code>EditFiles</code> on <code>src/main.rs</code></p>
+              <div class="permission-actions">
+                <span class="mini primary">Allow</span>
+                <span class="mini">Deny</span>
+              </div>
+            </div>
+            <div class="agent-input">Ask about this project…</div>
+          </aside>
+        </div>
+        <div class="ide-status">
+          <span>◆ main</span>
+          <span>rust-analyzer ready</span>
+          <span class="spacer"></span>
+          <span>Ln 4, Col 1</span>
+          <span>Rust 1.88</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="stats wrap" aria-label="At a glance">
+      <div><strong>Native</strong><span>Rust + Slint desktop app</span></div>
+      <div><strong>Agent-ready</strong><span>OpenCode or built-in backend</span></div>
+      <div><strong>Extensible</strong><span>RCPL plugin host</span></div>
+      <div><strong>Portable</strong><span>Windows, macOS, Linux</span></div>
+    </section>
+
+    <section id="features" class="section wrap">
+      <p class="eyebrow">The IDE</p>
+      <h2>Everything for Rust, in one window</h2>
+      <p class="section-lede">Write, build, test, debug and ship without leaving the editor.</p>
+
+      <div class="feature-grid">
+        <article class="card wide">
+          <span class="card-icon">⌨</span>
+          <h3>A Rust-first editor</h3>
+          <p>Syntax highlighting, multi-cursor editing, find and replace, and rust-analyzer completion, diagnostics, hover docs and navigation.</p>
+          <div class="mini-editor">
+            <span class="mini-ln">1</span><span class="kw">fn</span> <span class="fn">parse</span>(input: &amp;<span class="kw">str</span>) -&gt; <span class="fn">Result</span>&lt;Config&gt; {
+            <span class="mini-ln">2</span>    <span class="fn">Config</span>::<span class="fn">from_str</span>(input)
+            <span class="mini-ln">3</span>}
+          </div>
+        </article>
+        <article class="card">
+          <span class="card-icon">⚒</span>
+          <h3>Cargo tooling</h3>
+          <p>Build, check, test, run, bench, Clippy and rustfmt with streamed output and structured diagnostics.</p>
+        </article>
+        <article class="card">
+          <span class="card-icon">◉</span>
+          <h3>Debugger</h3>
+          <p>LLDB/DAP debugging with breakpoints, call stacks, variables and run configurations.</p>
+        </article>
+        <article class="card">
+          <span class="card-icon">▶</span>
+          <h3>Terminal and Git</h3>
+          <p>An integrated terminal plus a Git panel for staging, commits, branches and history.</p>
+        </article>
+        <article class="card">
+          <span class="card-icon">◆</span>
+          <h3>Project wizard</h3>
+          <p>CLI, desktop, library, engine, kernel, web service, embedded, game, workspace or plugin - with a live preview.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="agent" class="section split wrap">
+      <div class="split-copy">
+        <p class="eyebrow">AI agent</p>
+        <h2>An agent with your project's permission rules</h2>
+        <p class="section-lede">
+          RustCraft's agent works inside the same capability model as the IDE's own
+          tools. It can read, edit, run Cargo and search - but only what you allow,
+          with every request visible.
+        </p>
+        <ul class="checks">
+          <li>Ask, Plan, Code, Build, Debug and Review modes</li>
+          <li>Bring your own model: OpenAI-compatible, OpenRouter, Groq, Gemini, Ollama or a local server</li>
+          <li>External agents connect over MCP and share the same tools</li>
+          <li>Project-scoped paths with visible activity</li>
+        </ul>
+      </div>
+      <div class="panel">
+        <div class="panel-row"><span class="chip allow">Allow</span> Read files</div>
+        <div class="panel-row"><span class="chip ask">Ask</span> Edit files</div>
+        <div class="panel-row"><span class="chip ask">Ask</span> Execute commands</div>
+        <div class="panel-row"><span class="chip allow">Allow</span> Run cargo build</div>
+        <div class="panel-row"><span class="chip deny">Deny</span> Delete files</div>
+        <p class="panel-note">Capabilities are configurable and scoped to the open project.</p>
+      </div>
+    </section>
+
+    <section id="plugins" class="section split wrap plugins">
+      <div class="split-copy">
+        <p class="eyebrow">Plugins</p>
+        <h2>Extend it. Then find more.</h2>
+        <p class="section-lede">
+          RustCraft plugins are native <code>.rcpx</code> packages with a validated
+          manifest. Install them from the plugin manager; each one runs only with the
+          capabilities your rules allow.
+        </p>
+        <ul class="checks">
+          <li>Validated manifests and bounded, safe extraction</li>
+          <li>Capability sandboxing shared with the AI agent</li>
+          <li>Community packages reviewed before listing</li>
+        </ul>
+      </div>
+      <div class="marketplace-card">
+        <span class="market-icon">▦</span>
+        <h3>RustCraft Marketplace</h3>
+        <p>Browse and download community plugins, or publish your own.</p>
+        <a class="btn btn-primary" href="https://rustcraft-marketplace.fly.dev/browse">Open the Marketplace</a>
+        <a class="link" href="https://rustcraft-marketplace.fly.dev">rustcraft-marketplace.fly.dev →</a>
+      </div>
+    </section>
+
+    <section id="download" class="section wrap download-section">
+      <p class="eyebrow">Download</p>
+      <h2>Get RustCraft</h2>
+      <p class="section-lede">Installers are built for each platform and attached to the latest release.</p>
+      <div class="downloads">
+        <article class="download">
+          <span class="os">⊞</span>
+          <h3>Windows</h3>
+          <p>Setup <code>.exe</code>, <code>.msi</code> or portable <code>.zip</code>.</p>
+        </article>
+        <article class="download">
+          <span class="os"></span>
+          <h3>macOS</h3>
+          <p><code>.dmg</code>, <code>.pkg</code> or app <code>.zip</code> for Apple silicon.</p>
+        </article>
+        <article class="download">
+          <span class="os">🐧</span>
+          <h3>Linux</h3>
+          <p><code>.deb</code>, <code>.rpm</code>, <code>AppImage</code> or <code>.tar.gz</code>.</p>
+        </article>
+      </div>
+      <div class="actions center">
+        <a class="btn btn-primary btn-large" href="https://github.com/scorpionlegend/RustCraft/releases">Get the latest release</a>
+        <a class="btn btn-large" href="https://github.com/scorpionlegend/RustCraft#build-and-run">Build from source</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div>
+        <a class="brand" href="#top">
+          <img src="assets/app-icon.svg" width="22" height="22" alt="">
+          <span>RustCraft</span>
+        </a>
+        <p class="fine">A standalone Rust IDE built with Rust and Slint.</p>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/scorpionlegend/RustCraft">GitHub</a>
+        <a href="https://rustcraft-marketplace.fly.dev">Marketplace</a>
+        <a href="https://github.com/scorpionlegend/RustCraft/releases">Releases</a>
+        <a href="https://github.com/scorpionlegend/RustCraft/blob/main/THIRD-PARTY-NOTICES.md">Licenses</a>
+      </div>
+    </div>
+    <div class="wrap fine footer-legal">
+      <p>RustCraft is an independent, third-party IDE. It is not affiliated with, endorsed by,
+        or sponsored by the Rust Foundation or the Rust Project.</p>
+      <p>"Rust Logo" © Rust Foundation, used under CC-BY 4.0. Made with Slint, Copyright © SixtyFPS GmbH, under GPLv3.</p>
+    </div>
+  </footer>
+</body>
+</html>
