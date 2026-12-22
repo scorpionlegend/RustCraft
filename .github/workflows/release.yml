@@ -67,9 +67,9 @@ jobs:
           $light = Join-Path (Split-Path $candle) 'light.exe'
           if (-not $makensis -or -not $candle) { throw 'NSIS or WiX was not installed' }
 
-          & $makensis -DVERSION=$v packaging/windows/installer.nsi
+          & $makensis "-DVERSION=$v" "-DSourceRoot=$PWD" packaging/windows/installer.nsi
           New-Item -ItemType Directory -Force obj | Out-Null
-          & $candle -nologo -arch x64 -dSourceRoot="$PWD" -dVersion=$v -out obj\product.wixobj packaging\windows\product.wxs
+          & $candle -nologo -arch x64 "-dSourceRoot=$PWD" "-dVersion=$v" -out obj\product.wixobj packaging\windows\product.wxs
           & $light -nologo -out "RustCraft_${v}_x64_en-US.msi" obj\product.wixobj
 
       # ---- macOS: RustCraft.app, .dmg, .pkg and an app zip ----

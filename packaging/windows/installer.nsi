@@ -1,9 +1,12 @@
 !ifndef VERSION
   !define VERSION "1.0.0"
 !endif
+!ifndef SourceRoot
+  !define SourceRoot "..\.."
+!endif
 
 Name "RustCraft"
-OutFile "RustCraft_${VERSION}_x64-setup.exe"
+OutFile "${SourceRoot}\RustCraft_${VERSION}_x64-setup.exe"
 InstallDir "$LOCALAPPDATA\RustCraft"
 RequestExecutionLevel user
 Unicode true
@@ -20,7 +23,7 @@ SetCompressor /SOLID lzma
 
 Section "RustCraft" SEC01
   SetOutPath "$INSTDIR"
-  File "target\release\rustcraft.exe"
+  File "${SourceRoot}\target\release\rustcraft.exe"
 
   CreateShortcut "$DESKTOP\RustCraft.lnk" "$INSTDIR\rustcraft.exe"
   CreateDirectory "$SMPROGRAMS\RustCraft"
