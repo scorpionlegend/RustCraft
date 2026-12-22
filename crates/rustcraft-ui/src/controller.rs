@@ -4107,13 +4107,13 @@ fn explorer_icon(name: &str, is_dir: bool) -> &'static str {
 
     let lower = name.to_ascii_lowercase();
     match lower.as_str() {
-        "cargo.toml" => "⚙",
+        "cargo.toml" => "T",
         "cargo.lock" => "🔒",
         ".gitignore" | ".gitattributes" | ".gitmodules" => "◆",
         _ if lower.ends_with(".rs") => "🦀",
         _ if lower.ends_with(".md") || lower.ends_with(".txt") => "M",
         _ if lower.ends_with(".json") => "{}",
-        _ if lower.ends_with(".toml") => "⚙",
+        _ if lower.ends_with(".toml") => "T",
         _ if lower.ends_with(".yaml") || lower.ends_with(".yml") => "≋",
         _ if lower.ends_with(".html") || lower.ends_with(".htm") => "◇",
         _ if lower.ends_with(".css") || lower.ends_with(".scss") => "#",
@@ -4131,7 +4131,7 @@ fn explorer_icon(name: &str, is_dir: bool) -> &'static str {
             || lower.ends_with(".svg")
             || lower.ends_with(".webp") =>
         {
-            "🖼"
+            "▧"
         }
         _ if lower.ends_with(".sh") || lower.ends_with(".bash") || lower.ends_with(".ps1") => "⌘",
         _ if lower.ends_with(".dll")
