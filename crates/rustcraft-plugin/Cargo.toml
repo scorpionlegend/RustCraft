@@ -8,6 +8,7 @@ description = "Plugin API and .rcpx package format for RustCraft"
 
 [dependencies]
 rustcraft-core.workspace = true
+rcpl-runtime.workspace = true
 ron.workspace = true
 serde.workspace = true
 thiserror.workspace = true

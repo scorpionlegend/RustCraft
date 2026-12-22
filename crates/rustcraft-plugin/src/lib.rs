@@ -11,17 +11,31 @@
 //! respect the same permission rules and stay in the same project sandbox as
 //! the built-in tools.
 //!
+//! Native `.rcpx` libraries can be run by the RCPL-backed
+//! [`NativePluginHost`]. RustCraft's host adapter routes RCPL logs and plugin
+//! events onto the IDE activity bus. Hosts must approve package capabilities
+//! before calling [`PluginHost::activate_native`]; native code runs in-process
+//! and is not sandboxed.
+//!
 //! [`ToolContext`]: rustcraft_core::tools::ToolContext
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
+use rcpl_runtime::PluginId;
 use rustcraft_core::{
     events::IdeEvent,
     tools::{IdeTool, ToolRegistry},
 };
 use tokio::sync::broadcast;
 
+mod native;
+pub mod discovery;
 pub mod package;
+
+pub use discovery::{Discovery, InstalledPackage, discover};
+pub use native::{
+    NativePluginError, NativePluginHost, NativeServiceProvider, RustCraftHostAdapter,
+};
 
 pub use package::{
     FORMAT_NAME, FORMAT_VERSION, MANIFEST_NAME, PLUGIN_EXTENSION, PackageError, PluginManifest,
@@ -40,6 +54,8 @@ pub enum PluginError {
     IncompatibleApi(String, u32, u32),
     #[error(transparent)]
     Package(#[from] PackageError),
+    #[error(transparent)]
+    Native(#[from] NativePluginError),
 }
 
 /// A plugin compiled into or loaded by RustCraft.
@@ -86,6 +102,7 @@ pub struct PluginRecord {
 pub struct PluginHost {
     plugins: Vec<PluginRecord>,
     tools: ToolRegistry,
+    native: Option<NativePluginHost>,
 }
 
 impl PluginHost {
@@ -126,6 +143,55 @@ impl PluginHost {
     /// Tools contributed by plugins.
     pub fn tools(&self) -> &ToolRegistry {
         &self.tools
+    }
+
+    /// Extract and register a native `.rcpx` package through the RCPL host
+    /// adapter. Registration does not execute the library.
+    pub fn register_native_package(
+        &mut self,
+        archive: &std::path::Path,
+        install_root: &std::path::Path,
+        events: broadcast::Sender<IdeEvent>,
+    ) -> Result<PluginId, PluginError> {
+        let host = self
+            .native
+            .get_or_insert_with(|| NativePluginHost::new(events));
+        Ok(host.register_package(archive, install_root)?)
+    }
+
+    /// Initialize RCPL with one RustCraft-defined native service provider.
+    ///
+    /// Call this before registering native packages if plugins need the
+    /// service. Additional providers can be registered with the same method.
+    pub fn register_native_service(
+        &mut self,
+        events: broadcast::Sender<IdeEvent>,
+        provider: Arc<dyn NativeServiceProvider>,
+    ) -> Result<(), PluginError> {
+        let host = self
+            .native
+            .get_or_insert_with(|| NativePluginHost::new(events));
+        host.register_service(provider)?;
+        Ok(())
+    }
+
+    /// Activate a registered native plugin after the host has approved its
+    /// manifest capabilities and user consent.
+    pub fn activate_native(
+        &mut self,
+        id: &PluginId,
+        approved_capabilities: &BTreeSet<String>,
+    ) -> Result<Vec<PluginId>, PluginError> {
+        let host = self
+            .native
+            .as_mut()
+            .ok_or_else(|| PluginError::Native(NativePluginError::HostNotInitialized))?;
+        Ok(host.activate(id, approved_capabilities)?)
+    }
+
+    /// Stop and unload native plugins, if a native package was registered.
+    pub fn shutdown_native(&mut self) -> Option<rcpl_runtime::ShutdownReport> {
+        self.native.as_mut().map(NativePluginHost::shutdown)
     }
 }
 
@@ -193,8 +259,13 @@ mod tests {
     fn registration_collects_tools() {
         let (events, _) = broadcast::channel(8);
         let mut host = PluginHost::new();
-        host.register(&TestPlugin { api_version: API_VERSION }, events)
-            .unwrap();
+        host.register(
+            &TestPlugin {
+                api_version: API_VERSION,
+            },
+            events,
+        )
+        .unwrap();
 
         assert_eq!(host.plugins().len(), 1);
         assert_eq!(host.plugins()[0].manifest.name, "Echo");
@@ -205,7 +276,12 @@ mod tests {
     fn newer_api_versions_are_refused() {
         let (events, _) = broadcast::channel(8);
         let mut host = PluginHost::new();
-        let result = host.register(&TestPlugin { api_version: API_VERSION + 1 }, events);
+        let result = host.register(
+            &TestPlugin {
+                api_version: API_VERSION + 1,
+            },
+            events,
+        );
         assert!(matches!(result, Err(PluginError::IncompatibleApi(..))));
         assert!(host.plugins().is_empty());
         assert!(host.tools().is_empty());
@@ -219,7 +295,10 @@ mod tests {
 
         impl Plugin for ListeningPlugin {
             fn manifest(&self) -> PluginManifest {
-                TestPlugin { api_version: API_VERSION }.manifest()
+                TestPlugin {
+                    api_version: API_VERSION,
+                }
+                .manifest()
             }
 
             fn register(&self, registrar: &mut PluginRegistrar) {

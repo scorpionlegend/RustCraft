@@ -90,7 +90,7 @@ Legend: ✅ done · 🟨 in progress · ☐ planned
 | --- | --- | --- |
 | ✅ | Plugin API | `rustcraft-plugin`: `Plugin` trait, registrar for tools and IDE events, `PluginHost` feeding the IDE's shared tool registry |
 | ✅ | Plugin package | `.rcpx` files (ZIP + validated `plugin.ron` manifest) with bounded, sandboxed extraction |
-| ☐ | Discovery and loader | load plugins from the user plugin directory, version checks, enable/disable |
+| ✅ | Discovery and loader | `.rcpx` discovery in the plugin directory with validated manifests, plus the RCPL-backed native host (register, activate, shutdown) |
 | ☐ | Capability sandboxing | plugins follow the same permission rules and project path sandbox as built-in tools |
 | ☐ | Plugin manager UI | install, enable/disable, configure and remove plugins |
 | ☐ | Marketplace | browse and install plugins |

@@ -104,10 +104,15 @@ pub struct ProviderConfig {
 }
 
 impl RustCraftConfig {
+    /// Platform configuration directory: `<config dir>/RustCraft`.
+    pub fn config_dir() -> Option<PathBuf> {
+        directories::ProjectDirs::from("dev", "rustcraft", "RustCraft")
+            .map(|dirs| dirs.config_dir().to_path_buf())
+    }
+
     /// Location of the configuration file: `<config dir>/RustCraft/config.toml`.
     pub fn default_path() -> Option<PathBuf> {
-        directories::ProjectDirs::from("dev", "rustcraft", "RustCraft")
-            .map(|dirs| dirs.config_dir().join("config.toml"))
+        Self::config_dir().map(|dir| dir.join("config.toml"))
     }
 
     /// Load configuration from `path`, returning defaults when it is absent.

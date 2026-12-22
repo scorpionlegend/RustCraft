@@ -4191,6 +4191,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "rcpl-abi"
+version = "0.1.0"
+source = "git+https://github.com/scorpionlegend/RustCraft-PL?rev=fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5#fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5"
+
+[[package]]
+name = "rcpl-dependencies"
+version = "0.1.0"
+source = "git+https://github.com/scorpionlegend/RustCraft-PL?rev=fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5#fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5"
+dependencies = [
+ "rcpl-metadata",
+ "semver",
+]
+
+[[package]]
+name = "rcpl-loader"
+version = "0.1.0"
+source = "git+https://github.com/scorpionlegend/RustCraft-PL?rev=fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5#fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5"
+
+[[package]]
+name = "rcpl-metadata"
+version = "0.1.0"
+source = "git+https://github.com/scorpionlegend/RustCraft-PL?rev=fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5#fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5"
+dependencies = [
+ "semver",
+]
+
+[[package]]
+name = "rcpl-runtime"
+version = "0.1.0"
+source = "git+https://github.com/scorpionlegend/RustCraft-PL?rev=fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5#fe9e7c7c8e54c115e681bb8eb50be1cf2b984ba5"
+dependencies = [
+ "rcpl-abi",
+ "rcpl-dependencies",
+ "rcpl-loader",
+ "rcpl-metadata",
+]
+
+[[package]]
 name = "read-fonts"
 version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4595,6 +4633,7 @@ dependencies = [
 name = "rustcraft-plugin"
 version = "0.1.0"
 dependencies = [
+ "rcpl-runtime",
  "ron",
  "rustcraft-core",
  "serde",
