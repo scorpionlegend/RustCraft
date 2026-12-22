@@ -281,7 +281,7 @@ export component App inherits Window {
             toggled(index) => { root.menu-toggled(index); }
         }
 
-        IdeToolbar {
+        if !root.home-visible : IdeToolbar {
             cargo-running: root.cargo-running;
             has-document: root.has-document;
             build-clicked => { root.build-requested(); }
