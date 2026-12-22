@@ -179,6 +179,7 @@ export component App inherits Window {
     // ---- Callbacks handled by Rust ----
     callback menu-action(string);
     callback menu-toggled(int);
+    callback menu-shortcut(string);
     callback entry-activated(string, bool);
     callback tab-selected(int);
     callback tab-closed(int);
@@ -273,7 +274,48 @@ export component App inherits Window {
     callback git-push-requested();
     callback git-checkout-requested(string);
 
-    VerticalLayout {
+    FocusScope {
+        // Global shortcuts not owned by the editor or terminal.
+        key-pressed(event) => {
+            if (event.modifiers.control && event.modifiers.alt && event.text == "n") {
+                root.menu-shortcut("new-chat");
+                accept
+            } else if (event.modifiers.control && event.modifiers.alt && event.text == "w") {
+                root.menu-shortcut("ai-workspace");
+                accept
+            } else if (event.modifiers.control && event.modifiers.shift && event.text == "n") {
+                root.menu-shortcut("new-project");
+                accept
+            } else if (event.modifiers.control && event.modifiers.shift && event.text == "o") {
+                root.menu-shortcut("open-project");
+                accept
+            } else if (event.modifiers.control && event.text == "o") {
+                root.menu-shortcut("open-file");
+                accept
+            } else if (event.modifiers.control && event.text == "s") {
+                root.menu-shortcut("save");
+                accept
+            } else if (event.modifiers.control && event.text == "w") {
+                root.menu-shortcut("close-tab");
+                accept
+            } else if (event.modifiers.control && event.text == "r") {
+                root.menu-shortcut("refresh-project");
+                accept
+            } else if (event.modifiers.control && event.text == "b") {
+                root.menu-shortcut("build");
+                accept
+            } else if (event.modifiers.control && event.text == "`") {
+                root.menu-shortcut("terminal");
+                accept
+            } else if (event.text == Key.F5) {
+                root.menu-shortcut("run");
+                accept
+            } else {
+                reject
+            }
+        }
+
+        VerticalLayout {
         spacing: 0;
 
         MenuBar {
@@ -615,5 +657,6 @@ export component App inherits Window {
         pin-requested(channel) => { root.toolchain-pin-requested(channel); }
         build-target-requested(target) => { root.toolchain-build-target-requested(target); }
         build-target-clear-requested => { root.toolchain-build-target-clear-requested(); }
+        }
     }
 }

@@ -222,6 +222,9 @@ fn wire(inner: &Rc<Inner>, mut chat_receiver: mpsc::UnboundedReceiver<ChatEvent>
     ui.on_menu_action(move |action| this.dispatch_menu_action(action.as_str()));
 
     let this = inner.clone();
+    ui.on_menu_shortcut(move |action| this.dispatch_menu_action(action.as_str()));
+
+    let this = inner.clone();
     ui.on_entry_activated(move |path, is_dir| this.activate_entry(path.as_str(), is_dir));
 
     let this = inner.clone();
