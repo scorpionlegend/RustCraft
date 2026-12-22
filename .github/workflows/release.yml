@@ -57,10 +57,17 @@ jobs:
           Copy-Item target/release/rustcraft.exe staging/
           Copy-Item README.md staging/
           Compress-Archive -Path staging/* -DestinationPath "rustcraft-windows-x86_64.zip" -Force
-          makensis -DVERSION=$v packaging/windows/installer.nsi
+
+          # Chocolatey installs the tools outside the current PATH, so locate them.
+          $makensis = (Get-ChildItem 'C:\Program Files*' -Recurse -Filter makensis.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          $candle = (Get-ChildItem 'C:\Program Files*' -Recurse -Filter candle.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          $light = Join-Path (Split-Path $candle) 'light.exe'
+          if (-not $makensis -or -not $candle) { throw 'NSIS or WiX was not installed' }
+
+          & $makensis -DVERSION=$v packaging/windows/installer.nsi
           New-Item -ItemType Directory -Force obj | Out-Null
-          candle.exe -nologo -arch x64 -dSourceRoot="$PWD" -dVersion=$v -out obj\product.wixobj packaging\windows\product.wxs
-          light.exe -nologo -out "RustCraft_${v}_x64_en-US.msi" obj\product.wixobj
+          & $candle -nologo -arch x64 -dSourceRoot="$PWD" -dVersion=$v -out obj\product.wixobj packaging\windows\product.wxs
+          & $light -nologo -out "RustCraft_${v}_x64_en-US.msi" obj\product.wixobj
 
       # ---- macOS: RustCraft.app, .dmg, .pkg and an app zip ----
       - name: Package macOS installers
