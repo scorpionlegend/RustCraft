@@ -6,6 +6,7 @@ export component MenuBar inherits Rectangle {
     in property <[string]> titles;
     in-out property <int> open-index: -1;
     callback toggled(int);
+    callback hovered(int);
 
     height: 30px;
     background: Theme.panel;
@@ -32,6 +33,11 @@ export component MenuBar inherits Rectangle {
             touch := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.toggled(i); }
+                moved => {
+                    if (root.open-index >= 0 && root.open-index != i) {
+                        root.hovered(i);
+                    }
+                }
             }
         }
 

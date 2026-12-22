@@ -367,6 +367,12 @@ export component App inherits Window {
                 root.menu-selected = -1;
                 root.menu-toggled(index);
             }
+            hovered(index) => {
+                if (root.open-menu >= 0 && root.open-menu != index) {
+                    root.menu-selected = -1;
+                    root.menu-toggled(index);
+                }
+            }
         }
 
         if !root.home-visible : IdeToolbar {

@@ -8,6 +8,7 @@ export component DropdownMenu inherits Rectangle {
     callback activated(string);
 
     width: 260px;
+    height: 8px + items.length * 27px;
     background: Theme.panel;
     border-width: 1px;
     border-color: Theme.border;
@@ -17,14 +18,14 @@ export component DropdownMenu inherits Rectangle {
         padding: 4px;
 
         for item[i] in items : Rectangle {
-            height: item.label == "-" ? 9px : 27px;
+            height: 27px;
             background: item.label != "-" && item.enabled
                 && (i == root.selected-index || touch.has-hover)
                 ? Theme.hover
                 : transparent;
 
             if item.label == "-" : Rectangle {
-                y: 4px;
+                y: 13px;
                 height: 1px;
                 background: Theme.border;
             }
