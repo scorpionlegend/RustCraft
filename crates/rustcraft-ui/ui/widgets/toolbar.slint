@@ -25,34 +25,50 @@ export component IdeToolbar inherits Rectangle {
 
         ToolButton {
             label: "Build";
+            glyph: "⚒";
+            compact: true;
             accent: true;
             enabled: !root.cargo-running;
             clicked => { root.build-clicked(); }
         }
         ToolButton {
             label: "Check";
+            glyph: "✓";
+            compact: true;
             enabled: !root.cargo-running;
             clicked => { root.check-clicked(); }
         }
         ToolButton {
             label: "Clippy";
+            glyph: "✦";
+            compact: true;
             enabled: !root.cargo-running;
             clicked => { root.clippy-clicked(); }
         }
         ToolButton {
             label: "Test";
+            glyph: "☑";
+            compact: true;
             enabled: !root.cargo-running;
             clicked => { root.test-clicked(); }
         }
         ToolButton {
             label: "Run";
+            glyph: "▶";
+            compact: true;
             enabled: !root.cargo-running;
             clicked => { root.run-clicked(); }
         }
         ToolButton {
             label: "Stop";
+            glyph: "■";
+            compact: true;
             enabled: root.cargo-running;
             clicked => { root.stop-clicked(); }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
         }
 
         Rectangle {
@@ -62,11 +78,15 @@ export component IdeToolbar inherits Rectangle {
 
         ToolButton {
             label: "Save";
+            glyph: "▣";
+            compact: true;
             enabled: root.has-document;
             clicked => { root.save-clicked(); }
         }
         ToolButton {
             label: "Format";
+            glyph: "≡";
+            compact: true;
             enabled: !root.cargo-running;
             clicked => { root.format-clicked(); }
         }

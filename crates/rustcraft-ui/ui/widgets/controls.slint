@@ -4,11 +4,13 @@ import { Theme } from "../theme.slint";
 export component ToolButton inherits Rectangle {
     in property <string> label;
     in property <string> glyph: "";
+    in property <bool> compact: false;
     in property <bool> enabled: true;
     in property <bool> accent: false;
     callback clicked;
 
-    height: 26px;
+    height: compact ? 24px : 26px;
+    horizontal-stretch: 0;
     border-radius: 4px;
     background: !enabled
         ? transparent
@@ -19,23 +21,23 @@ export component ToolButton inherits Rectangle {
     border-color: Theme.accent;
 
     content := HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        spacing: 5px;
+        padding-left: compact ? 6px : 8px;
+        padding-right: compact ? 6px : 8px;
+        spacing: compact ? 3px : 5px;
         alignment: center;
 
         if glyph != "": Text {
             text: glyph;
             color: !enabled ? Theme.text-faint : accent ? Theme.accent : Theme.text-muted;
             vertical-alignment: center;
-            font-size: 12px;
+            font-size: compact ? 11px : 12px;
         }
 
         Text {
             text: label;
             color: !enabled ? Theme.text-faint : Theme.text;
             vertical-alignment: center;
-            font-size: Theme.font-size-small;
+            font-size: compact ? 11px : Theme.font-size-small;
         }
     }
 
