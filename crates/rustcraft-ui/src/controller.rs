@@ -49,8 +49,8 @@ use rustcraft_tools::register_default_tools;
 use crate::{
     App, CaretPos, CategoryInfo, ChatMessage, CodeSpan, CompletionItemData, DiagnosticItem,
     DiffLine as UiDiffLine, EditorCommand, EditorTab, ExplorerEntry, GitBranchItem, GitCommitItem,
-    GitFileItem, MenuItemData, PluginItem, RecentEntry, SelectionRect, TerminalKey, TerminalRunData,
-    Theme, ToolchainItem, UnderlineRect,
+    GitFileItem, MenuItemData, PluginItem, RecentEntry, SelectionRect, TerminalKey,
+    TerminalRunData, Theme, ToolchainItem, UnderlineRect,
     chat::{Backend, ChatEntry, ChatEvent, ChatState, PendingPermission, ROLE_USER},
     documents::{Document, DocumentSet, display_path},
     tree_view::{TreeViewState, visible_entries},
@@ -2457,7 +2457,8 @@ impl Inner {
         *self.cargo_task.borrow_mut() = Some(handle);
     }
 
-    fn stop_cargo(&self) {        if let Some(handle) = self.cargo_task.borrow_mut().take() {
+    fn stop_cargo(&self) {
+        if let Some(handle) = self.cargo_task.borrow_mut().take() {
             handle.abort();
             self.update_ui(|ui| {
                 ui.set_cargo_running(false);
@@ -2876,20 +2877,15 @@ impl Inner {
                 continue;
             }
             // Re-extract: the previous host shut down its libraries above.
-            let _ = std::fs::remove_dir_all(
-                install_root.join(rustcraft_plugin::package::package_dir_name(
-                    &package.manifest.id,
-                )),
-            );
+            let _ = std::fs::remove_dir_all(install_root.join(
+                rustcraft_plugin::package::package_dir_name(&package.manifest.id),
+            ));
             let outcome = host
                 .register_package(&package.path, &install_root)
                 .and_then(|id| host.activate_with_policy(&id, &permissions));
             match outcome {
                 Ok(_) => loaded += 1,
-                Err(err) => self.set_status(&format!(
-                    "Plugin {}: {err}",
-                    package.manifest.name
-                )),
+                Err(err) => self.set_status(&format!("Plugin {}: {err}", package.manifest.name)),
             }
         }
         *self.native_plugins.borrow_mut() = Some(host);
@@ -3145,7 +3141,8 @@ impl Inner {
         };
         // The selected run configuration decides what is launched; without
         // one the package binary is debugged.
-        let launch = rustcraft_debug::LaunchFile::load(&launch_file_path(&root)).unwrap_or_default();
+        let launch =
+            rustcraft_debug::LaunchFile::load(&launch_file_path(&root)).unwrap_or_default();
         let configuration = self
             .selected_launch
             .borrow()
@@ -3218,7 +3215,9 @@ impl Inner {
             ui.set_bottom_tab(5);
             ui.set_debug_running(true);
             ui.set_debug_status("Starting lldb-dap…".into());
-            ui.set_debug_frames(ModelRc::new(VecModel::from(Vec::<slint::SharedString>::new())));
+            ui.set_debug_frames(ModelRc::new(VecModel::from(
+                Vec::<slint::SharedString>::new(),
+            )));
             ui.set_debug_variables(ModelRc::new(VecModel::from(
                 Vec::<slint::SharedString>::new(),
             )));
@@ -3236,7 +3235,9 @@ impl Inner {
         self.update_ui(|ui| {
             ui.set_debug_running(false);
             ui.set_debug_status("Stopped".into());
-            ui.set_debug_frames(ModelRc::new(VecModel::from(Vec::<slint::SharedString>::new())));
+            ui.set_debug_frames(ModelRc::new(VecModel::from(
+                Vec::<slint::SharedString>::new(),
+            )));
             ui.set_debug_variables(ModelRc::new(VecModel::from(
                 Vec::<slint::SharedString>::new(),
             )));
@@ -3438,9 +3439,7 @@ impl Inner {
         };
         match rustcraft_core::secrets::set_provider_key(&provider, &key) {
             Ok(()) => {
-                self.set_status(&format!(
-                    "API key for {provider} saved in the OS keychain"
-                ));
+                self.set_status(&format!("API key for {provider} saved in the OS keychain"));
                 self.setup_native_agent();
             }
             Err(err) => self.set_status(&format!("Cannot save the API key: {err}")),
@@ -4114,9 +4113,8 @@ fn explorer_icon(name: &str, is_dir: bool) -> &'static str {
         _ if lower.ends_with(".rs") => "🦀",
         _ if lower.ends_with(".md") || lower.ends_with(".txt") => "M",
         _ if lower.ends_with(".json") => "{}",
-        _ if lower.ends_with(".toml") || lower.ends_with(".yaml") || lower.ends_with(".yml") => {
-            "≋"
-        }
+        _ if lower.ends_with(".toml") => "⚙",
+        _ if lower.ends_with(".yaml") || lower.ends_with(".yml") => "≋",
         _ if lower.ends_with(".html") || lower.ends_with(".htm") => "◇",
         _ if lower.ends_with(".css") || lower.ends_with(".scss") => "#",
         _ if lower.ends_with(".js")
@@ -4133,11 +4131,9 @@ fn explorer_icon(name: &str, is_dir: bool) -> &'static str {
             || lower.ends_with(".svg")
             || lower.ends_with(".webp") =>
         {
-            "▧"
+            "🖼"
         }
-        _ if lower.ends_with(".sh") || lower.ends_with(".bash") || lower.ends_with(".ps1") => {
-            "⌘"
-        }
+        _ if lower.ends_with(".sh") || lower.ends_with(".bash") || lower.ends_with(".ps1") => "⌘",
         _ if lower.ends_with(".dll")
             || lower.ends_with(".so")
             || lower.ends_with(".dylib")
@@ -4335,7 +4331,10 @@ async fn run_debug_session(
             "stopped" => {
                 let thread_id = event.body["threadId"].as_i64().unwrap_or(1);
                 thread.store(thread_id, std::sync::atomic::Ordering::SeqCst);
-                let reason = event.body["reason"].as_str().unwrap_or("paused").to_string();
+                let reason = event.body["reason"]
+                    .as_str()
+                    .unwrap_or("paused")
+                    .to_string();
                 load_stopped_state(&client, &ui, thread_id, &reason).await;
             }
             "continued" => set_debug_status(&ui, "Running"),
@@ -4393,7 +4392,11 @@ async fn load_stopped_state(
         return;
     };
     let mut variables = Vec::new();
-    for scope in scopes.body["scopes"].as_array().cloned().unwrap_or_default() {
+    for scope in scopes.body["scopes"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+    {
         let reference = scope["variablesReference"].as_i64().unwrap_or(0);
         if reference == 0 {
             continue;
@@ -4407,7 +4410,11 @@ async fn load_stopped_state(
         else {
             continue;
         };
-        for variable in list.body["variables"].as_array().cloned().unwrap_or_default() {
+        for variable in list.body["variables"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+        {
             let name = variable["name"].as_str().unwrap_or("?");
             let value = variable["value"].as_str().unwrap_or("");
             variables.push(format!("{name} = {value}").into());
@@ -4947,26 +4954,39 @@ mod tests {
 
     #[test]
     fn repo_names_are_parsed_from_common_urls() {
-        assert_eq!(repo_name("https://github.com/user/demo"), Some("demo".into()));
+        assert_eq!(
+            repo_name("https://github.com/user/demo"),
+            Some("demo".into())
+        );
         assert_eq!(
             repo_name("https://github.com/user/demo.git"),
             Some("demo".into())
         );
-        assert_eq!(repo_name("https://github.com/user/demo/"), Some("demo".into()));
-        assert_eq!(repo_name("git@github.com:user/demo.git"), Some("demo".into()));
+        assert_eq!(
+            repo_name("https://github.com/user/demo/"),
+            Some("demo".into())
+        );
+        assert_eq!(
+            repo_name("git@github.com:user/demo.git"),
+            Some("demo".into())
+        );
         assert_eq!(repo_name(""), None);
         assert_eq!(repo_name(".git"), None);
     }
 
     #[test]
-    fn project_relative_normalizes_for_git_comparison() {        let root = Path::new(r"C:\work\demo");
+    fn project_relative_normalizes_for_git_comparison() {
+        let root = Path::new(r"C:\work\demo");
         // Absolute paths inside the project are stripped to repo-relative form.
         assert_eq!(
             project_relative(root, Path::new(r"C:\work\demo\src\main.rs")),
             "src/main.rs"
         );
         // Already-relative paths just get normalized separators.
-        assert_eq!(project_relative(root, Path::new("src\\lib.rs")), "src/lib.rs");
+        assert_eq!(
+            project_relative(root, Path::new("src\\lib.rs")),
+            "src/lib.rs"
+        );
         assert_eq!(project_relative(root, Path::new("./a.rs")), "a.rs");
         // Paths outside the root keep their full (normalized) form.
         assert_eq!(
