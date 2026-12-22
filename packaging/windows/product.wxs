@@ -3,7 +3,7 @@
   <Product Id="*" Name="RustCraft" Language="1033" Version="$(var.Version)"
            Manufacturer="RustCraft"
            UpgradeCode="{9B1C6F42-7A3D-4E58-B2C9-1D4A8E6F0C73}">
-    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
              Description="Rust IDE with AI agent integration" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of RustCraft is already installed." />
     <MediaTemplate EmbedCab="yes" />
@@ -12,16 +12,21 @@
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
-      <Directory Id="ProgramFiles64Folder">
+      <Directory Id="LocalAppDataFolder">
         <Directory Id="INSTALLFOLDER" Name="RustCraft">
           <Component Id="MainExecutable" Guid="{2F7E5A18-4C6B-4D93-A0E2-7B9C3D5F1A84}">
             <File Id="RustCraftExe" Source="$(var.SourceRoot)\target\release\rustcraft.exe" KeyPath="yes" />
+          </Component>
+          <Component Id="ApplicationShortcuts" Guid="{5C8D2A61-9E4F-4B17-8D3A-6F2E9C5B7A10}">
+            <RegistryValue Root="HKCU" Key="Software\RustCraft" Name="installed"
+                           Type="integer" Value="1" KeyPath="yes" />
             <Shortcut Id="AppShortcut" Directory="ProgramMenuDir" Name="RustCraft"
                       Target="[INSTALLFOLDER]rustcraft.exe" WorkingDirectory="INSTALLFOLDER"
                       Icon="AppIcon" />
             <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="RustCraft"
                       Target="[INSTALLFOLDER]rustcraft.exe" WorkingDirectory="INSTALLFOLDER"
                       Icon="AppIcon" />
+            <RemoveFolder Id="RemoveProgramMenuDir" On="uninstall" Directory="ProgramMenuDir" />
           </Component>
         </Directory>
       </Directory>
@@ -33,6 +38,7 @@
 
     <Feature Id="MainFeature" Title="RustCraft" Level="1">
       <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="ApplicationShortcuts" />
     </Feature>
   </Product>
 </Wix>
