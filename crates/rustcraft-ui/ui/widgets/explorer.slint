@@ -112,6 +112,13 @@ export component ExplorerPanel inherits Rectangle {
                     }
 
                     Text {
+                        text: entry.icon;
+                        color: entry.is-dir ? Theme.accent : Theme.text-muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
                         text: entry.name;
                         color: entry.is-dir ? Theme.text : Theme.text-muted;
                         font-size: Theme.font-size-small;

@@ -1064,6 +1064,7 @@ impl Inner {
                 depth: entry.depth as i32,
                 is_dir: entry.is_dir,
                 expanded: entry.is_dir && !tree.is_collapsed(&entry.relative_path),
+                icon: explorer_icon(&entry.name, entry.is_dir).into(),
             })
             .collect();
         drop(entries);
@@ -4096,6 +4097,55 @@ impl Inner {
         if let Some(session) = self.terminal.borrow().as_ref() {
             let _ = session.resize(cols, rows);
         }
+    }
+}
+
+/// Return a compact, type-aware glyph for an explorer entry.
+fn explorer_icon(name: &str, is_dir: bool) -> &'static str {
+    if is_dir {
+        return "📁";
+    }
+
+    let lower = name.to_ascii_lowercase();
+    match lower.as_str() {
+        "cargo.toml" => "⚙",
+        "cargo.lock" => "🔒",
+        ".gitignore" | ".gitattributes" | ".gitmodules" => "◆",
+        _ if lower.ends_with(".rs") => "🦀",
+        _ if lower.ends_with(".md") || lower.ends_with(".txt") => "M",
+        _ if lower.ends_with(".json") => "{}",
+        _ if lower.ends_with(".toml") || lower.ends_with(".yaml") || lower.ends_with(".yml") => {
+            "≋"
+        }
+        _ if lower.ends_with(".html") || lower.ends_with(".htm") => "◇",
+        _ if lower.ends_with(".css") || lower.ends_with(".scss") => "#",
+        _ if lower.ends_with(".js")
+            || lower.ends_with(".jsx")
+            || lower.ends_with(".ts")
+            || lower.ends_with(".tsx") =>
+        {
+            "JS"
+        }
+        _ if lower.ends_with(".png")
+            || lower.ends_with(".jpg")
+            || lower.ends_with(".jpeg")
+            || lower.ends_with(".gif")
+            || lower.ends_with(".svg")
+            || lower.ends_with(".webp") =>
+        {
+            "▧"
+        }
+        _ if lower.ends_with(".sh") || lower.ends_with(".bash") || lower.ends_with(".ps1") => {
+            "⌘"
+        }
+        _ if lower.ends_with(".dll")
+            || lower.ends_with(".so")
+            || lower.ends_with(".dylib")
+            || lower.ends_with(".exe") =>
+        {
+            "⚙"
+        }
+        _ => "•",
     }
 }
 
