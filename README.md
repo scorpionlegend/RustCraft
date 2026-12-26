@@ -33,6 +33,10 @@ written in Rust and rendered with Slint.
 > what is implemented and what is planned. Nothing is described as complete until
 > it is implemented and tested.
 
+> **Agent Feature:** Currently being worked on - basic AI agent capabilities available
+> (chat, model selection), advanced features (plugin integration, complex tool use)
+> under active development.
+
 ## Highlights
 
 - **Rust development** - rust-analyzer intelligence, Cargo build/run/test, Clippy,
@@ -59,7 +63,8 @@ is allowed by your permission rules.
 
 Browse and download community plugins at
 **[rustcraft-marketplace.fly.dev](https://rustcraft-marketplace.fly.dev)**, or
-open the plugin manager in the IDE (`Tools → Plugins…`).
+open the plugin manager in the IDE (`Tools → Plugins…`). To build your own,
+start with the [plugin development guide](docs/PLUGIN-DEVELOPMENT.md).
 
 ## Repository layout
 
